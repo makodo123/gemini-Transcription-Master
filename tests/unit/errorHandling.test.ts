@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseGeminiError, parseAudioError, isRateLimitError, ErrorType } from '../../utils/errorHandling';
+import { quotaAdvice, isDailyQuotaError, parseGeminiError, parseAudioError, isRateLimitError, ErrorType } from '../../utils/errorHandling';
 
 /** SDK 拋出的錯誤訊息通常包含 HTTP 狀態與整段 JSON */
 const apiError = (code: number, message: string, status: string) =>
@@ -87,5 +87,28 @@ describe('Gemini 沒有回傳內容的原因', () => {
     expect(e.userMessage).toContain(text);
     expect(e.userMessage).toContain('改選其他轉錄模型');
     expect(e.retryable).toBe(false);
+  });
+});
+
+describe('額度用完的說明', () => {
+  const daily = new Error('got status: 429. {"error":{"code":429,"message":"You exceeded your current quota","status":"RESOURCE_EXHAUSTED","details":[{"violations":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}]}}');
+  const perMinute = new Error('got status: 429. {"error":{"code":429,"message":"You exceeded your current quota","status":"RESOURCE_EXHAUSTED","details":[{"violations":[{"quotaId":"GenerateRequestsPerMinutePerProjectPerModel-FreeTier"}]}]}}');
+
+  it('每日額度：說明隔天重置，而且不重試（等一下再試沒有用）', () => {
+    expect(isDailyQuotaError(daily)).toBe(true);
+    expect(parseGeminiError(daily).retryable).toBe(false);
+    expect(quotaAdvice(daily)).toContain('今天的額度已用完');
+    expect(quotaAdvice(daily)).toContain('太平洋時間午夜');
+  });
+
+  it('每分鐘額度：照舊重試；說明先等一下、一直這樣再看其他辦法', () => {
+    expect(isDailyQuotaError(perMinute)).toBe(false);
+    expect(parseGeminiError(perMinute).retryable).toBe(true);
+    expect(quotaAdvice(perMinute)).toContain('等一兩分鐘');
+    expect(quotaAdvice(perMinute)).toContain('改選其他轉錄模型');
+  });
+
+  it('不再建議「換一組 API Key」（額度是整個專案共用，同專案換 Key 沒用）', () => {
+    expect(quotaAdvice(daily) + quotaAdvice(perMinute)).not.toContain('換一組');
   });
 });

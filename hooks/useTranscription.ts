@@ -5,7 +5,7 @@ import { transcribeChunk, getPreferredModel, getActiveModel, requestLog, cleanSp
 import { AppStatus, TranscriptSegment, ProcessingStats, SpeakerHint } from '../types';
 import { SpeakerChange, swapSpeakersInChunk, applySpeakerChanges, revertSpeakerChanges } from '../utils/speakerSwap';
 import { saveProgress, loadProgress, clearProgress } from '../utils/progressStorage';
-import { parseGeminiError, parseAudioError, ErrorType } from '../utils/errorHandling';
+import { parseGeminiError, parseAudioError, quotaAdvice, ErrorType } from '../utils/errorHandling';
 import { saveSpeedHistory } from '../utils/speedHistory';
 import { CHUNK_DURATION, CHUNK_OVERLAP, MAX_CONCURRENCY } from '../constants';
 
@@ -369,7 +369,7 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
               return;
             }
             if (appError.type === ErrorType.QUOTA_EXCEEDED) {
-              fatalError = `${appError.userMessage}。請稍後再試，或換一組 API Key；已完成的段落都已保存。`;
+              fatalError = `${appError.userMessage}。${quotaAdvice(appError.message)}`;
               controller.abort();
               return;
             }
@@ -397,7 +397,8 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
 
       if (fatalError) {
         setErrorMsg(fatalError);
-        setStats(prev => ({ ...prev, currentAction: '已暫停' }));
+        // 暫停後不再顯示「預估還要多久」
+        setStats(prev => ({ ...prev, currentAction: '已暫停', note: undefined }));
         setStatus(AppStatus.ERROR);
         return;
       }

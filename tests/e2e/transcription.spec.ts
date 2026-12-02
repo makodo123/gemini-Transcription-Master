@@ -173,3 +173,17 @@ test('段落交界：每段前後多送 10 秒，跨切點的句子只出現一�
   expect(await transcriptTexts(page)).toEqual(['開場', '我們下一步要討論預算的部分', '好的沒問題那就開始吧', '第二段的內容', '第三段的內容']);
   expect(await timeValues(page)).toEqual(['00:10', '04:58', '05:05', '06:20', '10:20']);
 });
+
+test('每日額度用完：不重試，直接暫停並說明隔天重置，不留著過時的預估時間', async ({ page, openApp, gemini }) => {
+  const dailyQuota = { error: { code: 429, message: 'You exceeded your current quota', status: 'RESOURCE_EXHAUSTED',
+    details: [{ violations: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier' }] }] } };
+  gemini.handler = chunk => (chunk === 0 ? [{ speaker: 'A', timestamp: '00:01', text: 'c0' }] : dailyQuota);
+  await openApp();
+  await page.setInputFiles('input[type=file]', meetingWav());
+  await startButton(page).click();
+  await expect(page.getByText(/今天的額度已用完/)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/太平洋時間午夜/)).toBeVisible();
+  await expect(page.getByText('已暫停', { exact: true })).toBeVisible();
+  await expect(page.getByText(/預估還要/)).toHaveCount(0);
+  expect(gemini.requests.filter(c => c !== 0).length).toBeLessThanOrEqual(2); // 沒有重試
+});

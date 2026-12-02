@@ -36,6 +36,19 @@ export class AppError extends Error {
 export const isRateLimitError = (error: unknown): boolean =>
   /429|RESOURCE_EXHAUSTED|quota|rate limit/i.test(String((error as Error)?.message || error));
 
+/** 429 是「今天的額度」用完（每日額度）；等一下再試沒有用，要等隔天重置 */
+export const isDailyQuotaError = (error: unknown): boolean =>
+  /PerDay|requests per day|\bRPD\b/i.test(String((error as Error)?.message || error));
+
+/**
+ * 額度用完之後該怎麼做。額度是整個 Google 專案共用（換同一專案的另一組 API Key 沒用），
+ * 不同模型的額度分開計算；每日額度在太平洋時間午夜重置。
+ */
+export const quotaAdvice = (error: unknown): string =>
+  isDailyQuotaError(error)
+    ? '今天的額度已用完，每日額度在太平洋時間午夜（約台灣時間下午 3 到 4 點）重置。可以等重置後按「繼續轉錄」，或改選其他轉錄模型、改用付費方案的 API Key；已完成的段落都已保存。'
+    : '請等一兩分鐘後按「繼續轉錄」。如果一直這樣，可能是今天的額度用完了：可以改選其他轉錄模型、改用付費方案的 API Key，或等到隔天（每日額度在太平洋時間午夜，約台灣時間下午 3 到 4 點重置）；已完成的段落都已保存。';
+
 /** 模型不存在或已停用（例如預覽版模型下架） */
 export const isModelNotFoundError = (error: unknown): boolean => {
   const message = String((error as Error)?.message || error);
@@ -64,7 +77,7 @@ export const parseGeminiError = (error: any): AppError => {
       ErrorType.QUOTA_EXCEEDED,
       errorMessage,
       '已達到 Gemini API 的使用額度上限',
-      true
+      !isDailyQuotaError(error)
     );
   }
 
