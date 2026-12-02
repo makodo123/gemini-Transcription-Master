@@ -175,7 +175,7 @@ const UploadCard: React.FC<UploadCardProps> = ({
 
        <p className="mt-3 text-xs text-slate-600 flex items-start gap-1.5">
          <Info className="w-3.5 h-3.5 mt-px shrink-0" />
-         音訊會在您的瀏覽器中切成每 {CHUNK_DURATION / 60} 分鐘一段，直接傳送給 Google Gemini 轉錄。
+         音訊會在您的瀏覽器中切成每 {CHUNK_DURATION / 60} 分鐘一段，直接傳送給 Google Gemini 轉錄。使用免費方案的 API Key 時，Google 可能會用送出的內容改進產品；內容涉及機密請改用付費方案的 API Key。
        </p>
 
        <div className="mt-6 flex justify-end gap-3">

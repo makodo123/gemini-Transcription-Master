@@ -68,7 +68,7 @@ const StatusCard: React.FC<StatusCardProps> = ({
             {isBusy ? (
               <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
             ) : status === AppStatus.COMPLETED ? (
-              <div className={`w-2 h-2 rounded-full ${failedCount > 0 ? 'bg-amber-500' : 'bg-green-500'}`} />
+              <div className={`w-2 h-2 rounded-full ${failedCount > 0 || !hasTranscript ? 'bg-amber-500' : 'bg-green-500'}`} />
             ) : (
               // 自己按停止不是錯誤，用灰色；出錯暫停才用紅色
               <div className={`w-2 h-2 rounded-full shrink-0 ${status === AppStatus.STOPPED ? 'bg-slate-400' : 'bg-red-500'}`} />

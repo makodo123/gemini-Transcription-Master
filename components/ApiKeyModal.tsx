@@ -81,6 +81,8 @@ const ApiKeyModal: React.FC<ApiKeyModalProps> = ({ isOpen, onClose, onSave, onCl
           <p className="text-slate-600 text-sm mb-4">
             請輸入您的 Google Gemini API Key。API Key 只會存在這台裝置的瀏覽器裡，只用來呼叫 Google Gemini 轉錄，不會傳到其他地方。
             <br />
+            <span className="font-medium">提醒：</span>免費方案的 API Key，Google 可能會用送出的音訊改進產品；內容涉及機密請改用付費方案的 API Key。
+            <br />
             <a
               href="https://aistudio.google.com/app/apikey"
               target="_blank"
@@ -113,32 +115,34 @@ const ApiKeyModal: React.FC<ApiKeyModalProps> = ({ isOpen, onClose, onSave, onCl
 
           {error && <p role="alert" className="-mt-4 mb-4 text-sm text-red-600">{error}</p>}
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 flex-wrap">
             {currentKey && (
               <button
                 type="button"
                 onClick={handleClear}
-                className="px-3 py-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors text-sm flex items-center gap-1.5"
+                className="px-3 py-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors text-sm flex items-center gap-1.5 whitespace-nowrap"
               >
                 <Trash2 className="w-4 h-4" />
                 清除 API Key
               </button>
             )}
+            <div className="ml-auto flex items-center gap-3">
             <button
               type="button"
               onClick={onClose}
-              className="ml-auto px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-lg transition-colors font-medium"
+              className="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-lg transition-colors font-medium whitespace-nowrap"
             >
               取消
             </button>
             <button
               type="submit"
               disabled={!inputValue.trim() || checking}
-              className="px-6 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white rounded-lg shadow-md transition-colors font-medium flex items-center gap-2"
+              className="px-6 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white rounded-lg shadow-md transition-colors font-medium flex items-center gap-2 whitespace-nowrap"
             >
               {checking ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
               {checking ? '確認中…' : '儲存'}
             </button>
+            </div>
           </div>
         </form>
       </div>

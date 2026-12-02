@@ -260,6 +260,10 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
       let inFlight = 0;
       // 這一輪已處理完的段數與開始時間，用來估算還要多久
       let doneThisRun = 0;
+      // 這一輪之前就有的段落（續傳、重試時）加上這一輪新轉出的；全部都是 0 代表整份沒有轉出任何文字
+      let producedSegments = retryChunks
+        ? transcriptsRef.current.filter(t => t.failedChunk === undefined).length
+        : resuming ? savedProgress!.transcripts.filter(t => t.failedChunk === undefined).length : 0;
       const processingStartedAt = performance.now();
 
       const remainingNote = () => {
@@ -287,6 +291,7 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
         const chunkFailed = segments.some(seg => seg.failedChunk !== undefined);
         (chunkFailed ? failed : completed).add(chunkIndex);
         doneThisRun++;
+        producedSegments += segments.filter(seg => seg.failedChunk === undefined).length;
         const completedList = [...completed];
         setTranscripts(prev => {
           // 片段完成順序不固定，依時間排序後再顯示（sort 為穩定排序，同段內順序不變）；
@@ -412,6 +417,15 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
       if (failed.size > 0) {
         // 保留進度，重新整理頁面後也能只重送失敗的片段
         setStats(prev => ({ ...prev, currentAction: `完成，但有 ${failed.size} 段轉錄失敗` }));
+      } else if (producedSegments === 0) {
+        // 轉錄成功但整份都沒有文字：說明可能的原因，不要讓使用者看到「完成！」卻什麼都沒有
+        setStats(prev => ({
+          ...prev,
+          currentAction: '完成，但沒有轉出任何文字',
+          note: '這份錄音可能沒有說話聲、音量太小，或只有音樂與雜音。可以改選其他轉錄模型後按「重新轉錄」再試一次。',
+        }));
+        progressClosedRef.current = true;
+        clearProgress();
       } else {
         setStats(prev => ({ ...prev, currentAction: '完成！' }));
         // 完成后清除保存的进度
