@@ -407,11 +407,17 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
 
       setStatus(AppStatus.COMPLETED);
       setPerfReport(buildPerfReport(performance.now() - runStartedAt, decodeMs, minConcurrency, chunksThisRun));
-      const okRequests = requestLog.filter(r => r.ok);
-      if (okRequests.length > 0) {
-        saveSpeedHistory({
-          secondsPerChunk: okRequests.reduce((sum, r) => sum + r.ms, 0) / okRequests.length / 1000,
-          decodeSecondsPerAudioSecond: decodeMs / 1000 / (pcm.length / TRANSCRIBE_SAMPLE_RATE),
+      // 速度依模型分開記；被擋下而換了模型的請求，時間包含兩次呼叫，不採計
+      const decodeRate = decodeMs / 1000 / (pcm.length / TRANSCRIBE_SAMPLE_RATE);
+      const okByModel = new Map<string, number[]>();
+      for (const r of requestLog) {
+        if (!r.ok || !r.model || r.blockedModel) continue;
+        okByModel.set(r.model, [...(okByModel.get(r.model) ?? []), r.ms]);
+      }
+      for (const [usedModel, times] of okByModel) {
+        saveSpeedHistory(usedModel, {
+          secondsPerChunk: times.reduce((sum, ms) => sum + ms, 0) / times.length / 1000,
+          decodeSecondsPerAudioSecond: decodeRate,
         });
       }
       if (failed.size > 0) {

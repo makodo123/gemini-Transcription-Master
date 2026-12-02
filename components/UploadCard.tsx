@@ -142,8 +142,8 @@ const UploadCard: React.FC<UploadCardProps> = ({
              {fileEstimate && (
                <span className="text-xs text-slate-500 font-normal mt-1">
                  {fileEstimate.seconds === null
-                   ? '第一次轉錄完成後，這裡會依您的轉錄速度顯示預估時間'
-                   : `預估需要${fileEstimate.seconds < 60 ? '不到 1 分鐘' : `約 ${Math.round(fileEstimate.seconds / 60)} 分鐘`}（依您上次在這台裝置的轉錄速度估算）`}
+                   ? '第一次用這個模型轉錄完成後，這裡會依您的轉錄速度顯示預估時間'
+                   : `預估需要${fileEstimate.seconds < 60 ? '不到 1 分鐘' : `約 ${Math.round(fileEstimate.seconds / 60)} 分鐘`}（依您上次用這個模型的轉錄速度估算）`}
                </span>
              )}
            </div>

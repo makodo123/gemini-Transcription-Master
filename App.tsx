@@ -194,13 +194,13 @@ function App() {
   const fileEstimate = useMemo(() => {
     if (fileDuration === null) return null;
     const chunks = getChunkCountForDuration(fileDuration, CHUNK_DURATION);
-    const history = loadSpeedHistory();
+    const history = loadSpeedHistory(model);
     const seconds = history
       ? fileDuration * history.decodeSecondsPerAudioSecond + Math.ceil(chunks / MAX_CONCURRENCY) * history.secondsPerChunk
       : null;
     return { chunks, seconds };
-    // status 變化時重算：轉錄完成後速度紀錄會更新
-  }, [fileDuration, status]);
+    // status 變化時重算：轉錄完成後速度紀錄會更新；換模型時也要重算（各模型速度不同）
+  }, [fileDuration, status, model]);
 
   // 開始按鈕：已有逐字稿（轉錄完成或找回的）是「重新轉錄」，有這個檔案的未完成進度是「繼續轉錄」
   const startLabel = status === AppStatus.COMPLETED || (status === AppStatus.IDLE && transcripts.length > 0)

@@ -56,15 +56,32 @@ describe('progressStorage', () => {
 });
 
 describe('speedHistory', () => {
-  it('存取轉錄速度', () => {
-    expect(loadSpeedHistory()).toBeNull();
-    saveSpeedHistory({ secondsPerChunk: 4.2, decodeSecondsPerAudioSecond: 0.01 });
-    expect(loadSpeedHistory()).toEqual({ secondsPerChunk: 4.2, decodeSecondsPerAudioSecond: 0.01 });
+  it('各模型的轉錄速度分開記，沒用過的模型沒有紀錄', () => {
+    expect(loadSpeedHistory('gemini-3.6-flash')).toBeNull();
+    saveSpeedHistory('gemini-3.6-flash', { secondsPerChunk: 18, decodeSecondsPerAudioSecond: 0.01 });
+    saveSpeedHistory('gemini-3.8-flash', { secondsPerChunk: 31, decodeSecondsPerAudioSecond: 0.01 });
+    expect(loadSpeedHistory('gemini-3.6-flash')).toEqual({ secondsPerChunk: 18, decodeSecondsPerAudioSecond: 0.01 });
+    expect(loadSpeedHistory('gemini-3.8-flash')).toEqual({ secondsPerChunk: 31, decodeSecondsPerAudioSecond: 0.01 });
+    expect(loadSpeedHistory('gemini-3-flash-preview')).toBeNull(); // 別的模型的速度不能拿來估
   });
 
-  it('不合理的紀錄不採用', () => {
-    localStorage.setItem('transcription_speed', JSON.stringify({ secondsPerChunk: 0, decodeSecondsPerAudioSecond: 0.01 }));
-    expect(loadSpeedHistory()).toBeNull();
+  it('不合理的紀錄不採用，其他模型的紀錄不受影響', () => {
+    localStorage.setItem('transcription_speed', JSON.stringify({
+      'gemini-3.6-flash': { secondsPerChunk: 0, decodeSecondsPerAudioSecond: 0.01 },
+      'gemini-3.8-flash': { secondsPerChunk: 31, decodeSecondsPerAudioSecond: 0.01 },
+    }));
+    expect(loadSpeedHistory('gemini-3.6-flash')).toBeNull();
+    expect(loadSpeedHistory('gemini-3.8-flash')).not.toBeNull();
+    localStorage.setItem('transcription_speed', '{oops');
+    expect(loadSpeedHistory('gemini-3.8-flash')).toBeNull();
+  });
+
+  it('舊版只有一份速度：當作當時預設模型（預覽版）的紀錄', () => {
+    localStorage.setItem('transcription_speed', JSON.stringify({ secondsPerChunk: 4.2, decodeSecondsPerAudioSecond: 0.01 }));
+    expect(loadSpeedHistory('gemini-3-flash-preview')).toEqual({ secondsPerChunk: 4.2, decodeSecondsPerAudioSecond: 0.01 });
+    expect(loadSpeedHistory('gemini-3.6-flash')).toBeNull();
+    saveSpeedHistory('gemini-3.6-flash', { secondsPerChunk: 18, decodeSecondsPerAudioSecond: 0.02 });
+    expect(loadSpeedHistory('gemini-3-flash-preview')).not.toBeNull(); // 存新紀錄不會蓋掉舊的
   });
 });
 

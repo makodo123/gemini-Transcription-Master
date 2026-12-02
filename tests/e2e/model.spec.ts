@@ -34,6 +34,8 @@ test('選的模型把某一段擋下時，自動改用另一個模型，整份�
   await expect(page.getByRole('button', { name: /重試失敗的/ })).toHaveCount(0);
   await expect(page.getByText('轉錄失敗', { exact: true })).toHaveCount(0);
   expect(gemini.models.filter(m => m === 'gemini-3.6-flash')).toHaveLength(3);
+  // 換了模型的請求時間包含兩次呼叫，不拿來估速度
+  expect(await page.evaluate(() => localStorage.getItem('transcription_speed'))).toBeNull();
   await page.getByText('詳細資訊').click();
   await expect(page.getByText(/有 3 段被 gemini-3\.8-flash 擋下，自動改用 gemini-3\.6-flash 轉錄/)).toBeVisible();
 });

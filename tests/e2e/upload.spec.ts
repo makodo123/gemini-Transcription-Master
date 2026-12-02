@@ -44,16 +44,23 @@ test.describe('選擇音檔', () => {
     await openApp();
     await page.setInputFiles('input[type=file]', meetingWav());
     await expect(page.getByText(/長度 11:00・會分成 3 段/)).toBeVisible();
-    await expect(page.getByText('第一次轉錄完成後，這裡會依您的轉錄速度顯示預估時間')).toBeVisible();
+    await expect(page.getByText('第一次用這個模型轉錄完成後，這裡會依您的轉錄速度顯示預估時間')).toBeVisible();
 
     await startButton(page).click();
     await expect(page.getByRole('button', { name: '重新轉錄' })).toBeVisible();
     const history = await page.evaluate(() => JSON.parse(localStorage.getItem('transcription_speed') ?? 'null'));
-    expect(history.secondsPerChunk).toBeGreaterThan(0);
+    expect(history['gemini-3.6-flash'].secondsPerChunk).toBeGreaterThan(0);
 
     await page.setInputFiles('input[type=file]', meetingWav(900));
     await expect(page.getByText(/會分成 3 段/)).toBeVisible();
-    await expect(page.getByText(/預估需要(不到 1 分鐘|約 \d+ 分鐘)（依您上次在這台裝置的轉錄速度估算）/)).toBeVisible();
+    await expect(page.getByText(/預估需要(不到 1 分鐘|約 \d+ 分鐘)（依您上次用這個模型的轉錄速度估算）/)).toBeVisible();
+
+    // 換成沒用過的模型：速度不同，不拿 3.6 的速度估，等這個模型轉過一次才有預估
+    await page.getByLabel('轉錄模型').selectOption('gemini-3.8-flash');
+    await expect(page.getByText('第一次用這個模型轉錄完成後，這裡會依您的轉錄速度顯示預估時間')).toBeVisible();
+    await expect(page.getByText(/預估需要/)).toHaveCount(0);
+    await page.getByLabel('轉錄模型').selectOption('gemini-3.6-flash');
+    await expect(page.getByText(/預估需要/)).toBeVisible();
   });
 
   test('轉錄中不能換檔', async ({ page, openApp, gemini }) => {
