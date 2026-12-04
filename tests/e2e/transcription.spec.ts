@@ -43,7 +43,7 @@ test('API Key 無效：不重試、整輪暫停並說明下一步', async ({ pag
   await openApp();
   await page.setInputFiles('input[type=file]', meetingWav());
   await startButton(page).click();
-  await expect(page.getByText(/API Key 無效或已過期。請按右上角的「API Key」重新輸入後再試/)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/API Key 無效或已過期。請按右上角的「API Key」重新輸入，再按「開始轉錄」。/)).toBeVisible({ timeout: 30_000 });
   await sleep(1000);
   expect(gemini.requests.length).toBeLessThanOrEqual(3); // 最多就是同時送出的那幾段
   await expect(startButton(page)).toBeEnabled();

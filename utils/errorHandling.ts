@@ -44,10 +44,10 @@ export const isDailyQuotaError = (error: unknown): boolean =>
  * 額度用完之後該怎麼做。額度是整個 Google 專案共用（換同一專案的另一組 API Key 沒用），
  * 不同模型的額度分開計算；每日額度在太平洋時間午夜重置。
  */
-export const quotaAdvice = (error: unknown): string =>
+export const quotaAdvice = (error: unknown, resumeLabel: '繼續轉錄' | '開始轉錄' = '繼續轉錄'): string =>
   isDailyQuotaError(error)
-    ? '今天的額度已用完，每日額度在太平洋時間午夜（約台灣時間下午 3 到 4 點）重置。可以等重置後按「繼續轉錄」，或改選其他轉錄模型、改用付費方案的 API Key；已完成的段落都已保存。'
-    : '請等一兩分鐘後按「繼續轉錄」。如果一直這樣，可能是今天的額度用完了：可以改選其他轉錄模型、改用付費方案的 API Key，或等到隔天（每日額度在太平洋時間午夜，約台灣時間下午 3 到 4 點重置）；已完成的段落都已保存。';
+    ? `今天的額度已用完，每日額度在太平洋時間午夜（約台灣時間下午 3 到 4 點）重置。可以等重置後按「${resumeLabel}」，或改選其他轉錄模型、改用付費方案的 API Key。`
+    : `請等一兩分鐘後按「${resumeLabel}」。如果一直這樣，可能是今天的額度用完了：可以改選其他轉錄模型、改用付費方案的 API Key，或等每日額度重置（太平洋時間午夜，約台灣時間下午 3 到 4 點）。`;
 
 /** 模型不存在或已停用（例如預覽版模型下架） */
 export const isModelNotFoundError = (error: unknown): boolean => {

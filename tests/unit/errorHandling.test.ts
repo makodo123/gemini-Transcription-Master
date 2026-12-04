@@ -108,6 +108,12 @@ describe('額度用完的說明', () => {
     expect(quotaAdvice(perMinute)).toContain('改選其他轉錄模型');
   });
 
+  it('依按鈕上的字說明：還沒有進度時是「開始轉錄」', () => {
+    expect(quotaAdvice(daily)).toContain('按「繼續轉錄」');
+    expect(quotaAdvice(perMinute, '開始轉錄')).toContain('按「開始轉錄」');
+    expect(quotaAdvice(perMinute, '開始轉錄')).not.toContain('繼續轉錄');
+  });
+
   it('不再建議「換一組 API Key」（額度是整個專案共用，同專案換 Key 沒用）', () => {
     expect(quotaAdvice(daily) + quotaAdvice(perMinute)).not.toContain('換一組');
   });

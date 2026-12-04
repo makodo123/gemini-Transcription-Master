@@ -166,6 +166,10 @@ function App() {
       setFileError(`「${selected.name}」不是音訊或影片檔，請選擇 MP3、M4A、WAV 或 MP4 等格式。`);
       return;
     }
+    if (selected.size === 0) {
+      setFileError(`「${selected.name}」是空的檔案（0 位元組），請確認錄音是否完整儲存。`);
+      return;
+    }
     setFileError(null);
     // 找回的逐字稿選回同一個音檔：保留逐字稿，只是加上播放器
     // restoredFrom 留著：畫面仍要說明這是找回的逐字稿，下載也沿用原檔名

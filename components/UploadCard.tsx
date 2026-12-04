@@ -50,6 +50,12 @@ const UploadCard: React.FC<UploadCardProps> = ({
   pendingProgress, pendingMatchesFile, fileError, speakerHints, onSpeakerHintsChange, speakerHintsFromBefore, speakerHintsApplyNextTime, model, onModelChange, onSelectFile, onDiscardPending, onStart, onRetryFailed, onStop,
 }) => {
   const [isDragging, setIsDragging] = useState(false);
+  // 開始、停止、重試按鈕在同一個位置互相取代：連點兩下時，第二下會按到剛換上的按鈕（例如一開始就停止）。
+  // 連點的第二下（detail 為 2 以上）不處理；鍵盤操作的 detail 是 0，不受影響
+  const singleClick = (action: () => void) => (e: React.MouseEvent) => {
+    if (e.detail > 1) return;
+    action();
+  };
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -181,7 +187,7 @@ const UploadCard: React.FC<UploadCardProps> = ({
        <div className="mt-6 flex justify-end gap-3">
           {isBusy ? (
             <button
-              onClick={onStop}
+              onClick={singleClick(onStop)}
               className="px-6 py-2.5 bg-red-500 hover:bg-red-600 text-white rounded-lg font-medium flex items-center gap-2 transition-colors shadow-sm"
             >
               <StopCircle className="w-5 h-5" />
@@ -191,7 +197,7 @@ const UploadCard: React.FC<UploadCardProps> = ({
             <>
               {status === AppStatus.COMPLETED && failedCount > 0 && (
                 <button
-                  onClick={onRetryFailed}
+                  onClick={singleClick(onRetryFailed)}
                   disabled={!canStart}
                   className="px-6 py-2.5 bg-amber-500 hover:bg-amber-600 disabled:bg-slate-300 disabled:cursor-not-allowed text-white rounded-lg font-medium flex items-center gap-2 transition-colors shadow-sm"
                 >
@@ -200,7 +206,7 @@ const UploadCard: React.FC<UploadCardProps> = ({
                 </button>
               )}
               <button
-                onClick={onStart}
+                onClick={singleClick(onStart)}
                 disabled={!canStart}
                 className={`px-6 py-2.5 rounded-lg font-medium flex items-center gap-2 transition-colors disabled:cursor-not-allowed ${
                   // 已有逐字稿時主要該做的是校對、下載，重新轉錄會重花額度，改成次要樣式

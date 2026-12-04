@@ -5,7 +5,7 @@ import { transcribeChunk, getPreferredModel, getActiveModel, requestLog, cleanSp
 import { AppStatus, TranscriptSegment, ProcessingStats, SpeakerHint } from '../types';
 import { SpeakerChange, swapSpeakersInChunk, applySpeakerChanges, revertSpeakerChanges } from '../utils/speakerSwap';
 import { saveProgress, loadProgress, clearProgress } from '../utils/progressStorage';
-import { parseGeminiError, parseAudioError, quotaAdvice, ErrorType } from '../utils/errorHandling';
+import { parseGeminiError, parseAudioError, quotaAdvice, ErrorType, AppError } from '../utils/errorHandling';
 import { saveSpeedHistory } from '../utils/speedHistory';
 import { CHUNK_DURATION, CHUNK_OVERLAP, MAX_CONCURRENCY } from '../constants';
 
@@ -96,7 +96,14 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
   const stop = () => {
     abortControllerRef.current?.abort();
     setStatus(AppStatus.STOPPED);
-    setStats(prev => ({ ...prev, currentAction: '已停止', note: '已完成的段落都已保存，按「繼續轉錄」可以從中斷處接著做。' }));
+    // 說明要依實際狀況：還沒完成任何段落時沒有東西可以接著做，按鈕也還是「開始轉錄」
+    const current = transcriptsRef.current;
+    const note = current.some(t => t.failedChunk === undefined)
+      ? '已完成的段落都已保存，按「繼續轉錄」可以從中斷處接著做。'
+      : current.length > 0
+        ? '按「繼續轉錄」可以從中斷處接著做。'
+        : '還沒有完成任何段落，按「開始轉錄」可以重新開始。';
+    setStats(prev => ({ ...prev, currentAction: '已停止', note }));
   };
 
   // 依出現順序列出講者與段數（不含轉錄失敗的佔位段落）
@@ -178,7 +185,7 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
     abortControllerRef.current = controller;
     const { signal } = controller;
     // API Key 無效或配額用盡時整輪暫停，記下原因
-    let fatalError: string | null = null;
+    let fatalError: { type: ErrorType; error: AppError } | null = null;
     // 新的轉錄用現在填的講者；續傳、重試沿用這份逐字稿當初的名單（下面決定）
     let hints = mode === 'retryFailed' ? transcriptHintsRef.current : cleanSpeakerHints(speakerHints);
     progressClosedRef.current = false;
@@ -333,7 +340,9 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
           while (inFlight >= concurrencyLimit && !signal.aborted) {
             await new Promise(resolve => setTimeout(resolve, 300));
           }
-          if (signal.aborted) return;
+          // 遇到 API Key 無效、額度用完這類整輪都會失敗的錯誤：不再送新的段落。
+          // 已經送出的請求讓它們跑完，成功的結果照樣保留（中途取消反而白白用掉額度）
+          if (signal.aborted || fatalError) return;
           const i = queue.shift();
           if (i === undefined) return;
 
@@ -359,18 +368,15 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
 
             // API Key 無效、或重試後仍超過配額：後面的片段也只會失敗，整輪暫停
             if (appError.type === ErrorType.INVALID_API_KEY) {
-              fatalError = `${appError.userMessage}。請按右上角的「API Key」重新輸入後再試；已完成的段落都已保存。`;
-              controller.abort();
+              fatalError = { type: appError.type, error: appError };
               return;
             }
             if (appError.type === ErrorType.MODEL_UNAVAILABLE) {
-              fatalError = `${appError.userMessage}，網站需要更新才能繼續使用。請按頁面最下方的「回報問題」通知我們；已完成的段落都已保存。`;
-              controller.abort();
+              fatalError = { type: appError.type, error: appError };
               return;
             }
             if (appError.type === ErrorType.QUOTA_EXCEEDED) {
-              fatalError = `${appError.userMessage}。${quotaAdvice(appError.message)}`;
-              controller.abort();
+              fatalError = { type: appError.type, error: appError };
               return;
             }
 
@@ -396,7 +402,17 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
       if (abortControllerRef.current !== controller) return;
 
       if (fatalError) {
-        setErrorMsg(fatalError);
+        // 有保存進度（完成或失敗的段落）時按鈕會是「繼續轉錄」；什麼都還沒做就是「開始轉錄」
+        const resumeLabel = completed.size + failed.size > 0 ? '繼續轉錄' : '開始轉錄';
+        const saved = completed.size > 0 ? '已完成的段落都已保存，不會重做。' : '';
+        const { type, error } = fatalError;
+        setErrorMsg(
+          type === ErrorType.INVALID_API_KEY
+            ? `${error.userMessage}。請按右上角的「API Key」重新輸入，再按「${resumeLabel}」。${saved}`
+            : type === ErrorType.MODEL_UNAVAILABLE
+              ? `${error.userMessage}，網站需要更新才能繼續使用。請按頁面最下方的「回報問題」通知我們。${saved}`
+              : `${error.userMessage}。${quotaAdvice(error.message, resumeLabel)}${saved}`
+        );
         // 暫停後不再顯示「預估還要多久」
         setStats(prev => ({ ...prev, currentAction: '已暫停', note: undefined }));
         setStatus(AppStatus.ERROR);
@@ -445,6 +461,8 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
       console.error("Processing error:", err);
       const appError = err.name === 'AppError' ? err : parseAudioError(err);
       setErrorMsg(appError.userMessage);
+      // 標題不能停在「正在讀取音檔…」
+      setStats(prev => ({ ...prev, currentAction: appError.type === ErrorType.AUDIO_DECODE_ERROR ? '無法讀取音檔' : '已暫停', note: undefined }));
       setStatus(AppStatus.ERROR);
     }
   };
