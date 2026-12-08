@@ -121,7 +121,7 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
     const ids = transcripts.filter(t => t.speaker === from && t.failedChunk === undefined).map(t => t.id!);
     if (ids.length === 0) return;
     setTranscripts(prev => prev.map(t => ids.includes(t.id!) ? { ...t, speaker: to } : t));
-    pushUndo({ kind: 'rename', ids, from, to, label: `已將「${from}」改名為「${to}」（${ids.length} 段）` });
+    pushUndo({ kind: 'rename', ids, from, to, label: `已將「${from}」改名為「${to}」（${ids.length} 句）` });
   };
 
   /** 把第 chunk 段（每 5 分鐘一段）裡的兩位講者互換：分段辨識偶爾會把兩人對調 */
@@ -129,7 +129,7 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
     const changes = swapSpeakersInChunk(transcripts, chunk, a, b);
     if (changes.length === 0) return;
     setTranscripts(prev => applySpeakerChanges(prev, changes));
-    pushUndo({ kind: 'swap', changes, label: `已對調 ${formatTime(chunk * CHUNK_DURATION)} 起這段的「${a}」和「${b}」（${changes.length} 段）` });
+    pushUndo({ kind: 'swap', changes, label: `已對調 ${formatTime(chunk * CHUNK_DURATION)} 起這段的「${a}」和「${b}」（${changes.length} 句）` });
   };
 
   // 穩定的函式，逐字稿每一段（memo）不會因此重繪
@@ -386,7 +386,7 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
               speaker: '系統',
               timestamp: 'Error',
               startTimeSeconds: startTimeOffset,
-              text: `[第 ${i + 1} 段（${formatTime(startTimeOffset)}–${formatTime(chunkEnd)}）轉錄失敗：${appError.userMessage}。請按上方的「重試」按鈕重新轉錄。]`,
+              text: `[第 ${i + 1} 段（${formatTime(startTimeOffset)}–${formatTime(chunkEnd)}）轉錄失敗：${appError.userMessage}。轉錄完成後，上方會出現重試按鈕，可以只重送失敗的段落。]`,
               failedChunk: i
             }], i);
           } finally {

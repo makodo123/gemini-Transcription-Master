@@ -24,7 +24,7 @@ test('一段失敗：重試 4 次後顯示白話訊息，進度保留，「重�
 
   expect(gemini.requests.filter(c => c === 1)).toHaveLength(4);
   const texts = await transcriptTexts(page);
-  expect(texts[1]).toBe('[第 2 段（05:00–10:00）轉錄失敗：Gemini 伺服器暫時忙碌或發生問題。請按上方的「重試」按鈕重新轉錄。]');
+  expect(texts[1]).toBe('[第 2 段（05:00–10:00）轉錄失敗：Gemini 伺服器暫時忙碌或發生問題。轉錄完成後，上方會出現重試按鈕，可以只重送失敗的段落。]');
   expect((await progressInStorage(page)).completedChunks.sort()).toEqual([0, 2]);
 
   await page.locator('textarea').first().fill('改過的第0段');

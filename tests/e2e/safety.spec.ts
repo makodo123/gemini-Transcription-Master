@@ -7,7 +7,7 @@ test('全部刪光後還能復原，也不會跳出「找到上次的逐字稿�
   await openApp();
   await transcribe(page);
   await page.waitForTimeout(1500); // 讓自動保存寫入
-  for (let i = 0; i < 3; i++) await page.getByRole('button', { name: '刪除這一段' }).first().click();
+  for (let i = 0; i < 3; i++) await page.getByRole('button', { name: '刪除這一句' }).first().click();
   await expect(page.getByText('逐字稿是空的')).toBeVisible();
   await expect(page.getByText('找到上次的逐字稿：')).toHaveCount(0);
   await page.getByRole('button', { name: '復原' }).click();

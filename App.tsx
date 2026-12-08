@@ -275,7 +275,7 @@ function App() {
           <div className="p-4 rounded-xl bg-indigo-50 border border-indigo-200 text-sm text-indigo-900 flex flex-wrap items-center gap-x-4 gap-y-2">
             <p className="flex-grow">
               找到上次的逐字稿：<span className="font-medium break-all">{savedTranscript.fileName}</span>
-              （{new Date(savedTranscript.savedAt).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}，共 {savedTranscript.transcripts.length} 段）。打開後再選同一個音檔，就能邊聽邊校對。逐字稿只存在這台裝置的瀏覽器，7 天後自動刪除。
+              （{new Date(savedTranscript.savedAt).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}，共 {savedTranscript.transcripts.length} 句）。打開後再選同一個音檔，就能邊聽邊校對。逐字稿只存在這台裝置的瀏覽器，7 天後自動刪除。
             </p>
             <div className="flex gap-2">
               <button onClick={openSavedTranscript} className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-medium">打開</button>

@@ -22,8 +22,8 @@ describe('SpeakerPanel', () => {
 
   it('列出講者與段數', () => {
     setup();
-    expect(screen.getByText('6 段')).toBeTruthy();
-    expect(screen.getByText('3 段')).toBeTruthy();
+    expect(screen.getByText('6 句')).toBeTruthy();
+    expect(screen.getByText('3 句')).toBeTruthy();
   });
 
   it('按 Enter 套用新名稱（前後空白會去掉）', () => {

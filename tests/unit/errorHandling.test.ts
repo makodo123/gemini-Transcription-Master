@@ -33,9 +33,9 @@ describe('parseGeminiError', () => {
     [apiError(500, 'Internal error encountered.', 'INTERNAL'), 'Gemini 伺服器暫時忙碌或發生問題'],
     [apiError(503, 'The model is overloaded.', 'UNAVAILABLE'), 'Gemini 伺服器暫時忙碌或發生問題'],
     [apiError(504, 'Deadline exceeded', 'DEADLINE_EXCEEDED'), 'Gemini 回應逾時'],
-    [new Error('No response from Gemini'), 'Gemini 沒有回傳可用的逐字稿內容。可以改選其他轉錄模型後按「重試」'],
-    [new Error('Gemini returned invalid JSON (model=x, finishReason=STOP, blockReason=none, chars=10)'), 'Gemini 沒有回傳可用的逐字稿內容。可以改選其他轉錄模型後按「重試」（x，結束原因 STOP）'],
-    [new Error('Gemini returned invalid JSON (model=x, finishReason=MAX_TOKENS, blockReason=none, chars=65000)'), 'Gemini 的回覆太長被截斷（常見於長時間重複的聲音或雜音）。可以改選其他轉錄模型後按「重試」（x，結束原因 MAX_TOKENS）'],
+    [new Error('No response from Gemini'), 'Gemini 沒有回傳可用的逐字稿內容。可以改選其他轉錄模型後再重試'],
+    [new Error('Gemini returned invalid JSON (model=x, finishReason=STOP, blockReason=none, chars=10)'), 'Gemini 沒有回傳可用的逐字稿內容。可以改選其他轉錄模型後再重試（x，結束原因 STOP）'],
+    [new Error('Gemini returned invalid JSON (model=x, finishReason=MAX_TOKENS, blockReason=none, chars=65000)'), 'Gemini 的回覆太長被截斷（常見於長時間重複的聲音或雜音）。可以改選其他轉錄模型後再重試（x，結束原因 MAX_TOKENS）'],
   ])('伺服器端錯誤顯示白話說明：%s', (error, message) => {
     const e = parseGeminiError(error);
     expect(e.userMessage).toBe(message);

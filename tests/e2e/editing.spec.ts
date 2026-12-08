@@ -25,8 +25,8 @@ test('重新命名講者：所有同名段落一起改，改成已有名稱會�
   await openApp();
   await transcribe(page);
   await page.getByRole('button', { name: '重新命名講者' }).click();
-  await expect(page.getByText('6 段')).toBeVisible();
-  await expect(page.getByText('3 段', { exact: true })).toBeVisible();
+  await expect(page.getByText('6 句')).toBeVisible();
+  await expect(page.getByText('3 句', { exact: true })).toBeVisible();
 
   const speakers = () => page.getByLabel('講者', { exact: true }).evaluateAll(is => is.map(i => (i as HTMLInputElement).value));
   await page.getByLabel('講者 1 的新名稱').fill('王經理');
@@ -36,7 +36,7 @@ test('重新命名講者：所有同名段落一起改，改成已有名稱會�
   await page.getByLabel('講者 2 的新名稱').fill('王經理');
   await page.getByLabel('講者 2 的新名稱').press('Enter');
   expect(new Set(await speakers())).toEqual(new Set(['王經理']));
-  await expect(page.getByText('9 段')).toBeVisible();
+  await expect(page.getByText('9 句')).toBeVisible();
 
   await page.getByLabel('王經理 的新名稱').fill('   ');
   await page.getByLabel('王經理 的新名稱').press('Enter');
@@ -122,7 +122,7 @@ test.describe('刪除段落與復原', () => {
   test('刪除一段後可以復原，之後做的其他修改不會被蓋掉', async ({ page, openApp }) => {
     await openApp();
     await transcribe(page);
-    await page.getByRole('button', { name: '刪除這一段' }).nth(1).click();
+    await page.getByRole('button', { name: '刪除這一句' }).nth(1).click();
     expect(await transcriptTexts(page)).not.toContain('第0段雜音');
     await expect(page.getByRole('status')).toContainText('已刪除「第0段雜音」');
 
@@ -135,8 +135,8 @@ test.describe('刪除段落與復原', () => {
   test('連續刪除可以一步一步復原', async ({ page, openApp }) => {
     await openApp();
     await transcribe(page);
-    await page.getByRole('button', { name: '刪除這一段' }).first().click();
-    await page.getByRole('button', { name: '刪除這一段' }).first().click();
+    await page.getByRole('button', { name: '刪除這一句' }).first().click();
+    await page.getByRole('button', { name: '刪除這一句' }).first().click();
     expect(await transcriptTexts(page)).toHaveLength(4);
     await page.getByRole('button', { name: '復原' }).click();
     expect((await transcriptTexts(page))[0]).toBe('第0段雜音');
@@ -152,7 +152,7 @@ test.describe('刪除段落與復原', () => {
     await page.getByLabel('講者 2 的新名稱').fill('講者 1');
     await page.getByLabel('講者 2 的新名稱').press('Enter');
     expect(new Set(await speakers())).toEqual(new Set(['講者 1']));
-    await expect(page.getByRole('status')).toContainText('已將「講者 2」改名為「講者 1」（3 段）');
+    await expect(page.getByRole('status')).toContainText('已將「講者 2」改名為「講者 1」（3 句）');
 
     await page.getByRole('button', { name: '復原' }).click();
     expect(await speakers()).toEqual(['講者 1', '講者 2', '講者 1', '講者 2', '講者 1', '講者 2']);
@@ -164,6 +164,6 @@ test.describe('刪除段落與復原', () => {
     await page.setInputFiles('input[type=file]', meetingWav());
     await page.getByRole('button', { name: '開始轉錄' }).click();
     await expect(page.getByRole('button', { name: /重試失敗的 1 段/ })).toBeVisible({ timeout: 60_000 });
-    await expect(page.getByRole('button', { name: '刪除這一段' })).toHaveCount(2);
+    await expect(page.getByRole('button', { name: '刪除這一句' })).toHaveCount(2);
   });
 });

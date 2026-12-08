@@ -107,7 +107,7 @@ test.describe('自動保存', () => {
 
     await page.reload();
     await expect(page.getByText('找到上次的逐字稿：')).toBeVisible();
-    await expect(page.getByText(/共 3 段/)).toBeVisible();
+    await expect(page.getByText(/共 3 句/)).toBeVisible();
     await page.getByRole('button', { name: '打開' }).click();
     expect(await transcriptTexts(page)).toEqual(['改過還沒下載的內容', '第1段', '第2段']);
     await expect(page.getByLabel('原始音檔')).toHaveCount(0); // 還沒有音檔

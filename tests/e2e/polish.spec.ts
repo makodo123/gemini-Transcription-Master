@@ -101,7 +101,7 @@ test('刪除鈕不用滑過就看得到；頁尾有使用說明與回報問題',
   await openApp();
   await transcribe(page);
   await page.mouse.move(0, 0);
-  await expect(page.getByRole('button', { name: '刪除這一段' }).first()).toHaveCSS('opacity', '1');
+  await expect(page.getByRole('button', { name: '刪除這一句' }).first()).toHaveCSS('opacity', '1');
   await expect(page.getByRole('link', { name: '回報問題' })).toHaveAttribute('href', 'https://github.com/makodo123/gemini-Transcription-Master/issues');
   await expect(page.getByRole('link', { name: '使用說明' })).toHaveAttribute('href', /#readme$/);
 });

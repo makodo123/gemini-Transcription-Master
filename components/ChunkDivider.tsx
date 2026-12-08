@@ -58,17 +58,17 @@ const ChunkDivider: React.FC<ChunkDividerProps> = ({ chunk, speakers, onSwap }) 
         </button>
       )}
       {canSwap && choosing && (
-        <span className="flex items-center gap-1.5 text-slate-600">
+        <span className="flex items-center gap-1.5 text-slate-600 flex-wrap">
           把 {select(pickA, setA, '要對調的第一位講者')} 和 {select(pickB, setB, '要對調的第二位講者')}
           <button
             type="button"
             disabled={!pickB || pickA === pickB}
             onClick={() => { onSwap!(chunk, pickA, pickB); setChoosing(false); }}
-            className="px-2 py-0.5 rounded bg-indigo-600 text-white hover:bg-indigo-700 disabled:bg-slate-300"
+            className="px-2 py-0.5 rounded bg-indigo-600 text-white hover:bg-indigo-700 disabled:bg-slate-300 whitespace-nowrap"
           >
             對調
           </button>
-          <button type="button" onClick={() => setChoosing(false)} className="px-1 text-slate-500 hover:text-slate-800">取消</button>
+          <button type="button" onClick={() => setChoosing(false)} className="px-1 text-slate-500 hover:text-slate-800 whitespace-nowrap">取消</button>
         </span>
       )}
     </div>

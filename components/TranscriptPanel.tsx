@@ -185,7 +185,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
         })}
 
         {transcripts.length === 0 && !isBusy && (
-          <p className="py-8 text-center text-sm text-slate-500">逐字稿是空的。按上方的「復原」可以找回刪掉的段落。</p>
+          <p className="py-8 text-center text-sm text-slate-500">逐字稿是空的。按上方的「復原」可以找回刪掉的句子。</p>
         )}
 
         {isBusy && (

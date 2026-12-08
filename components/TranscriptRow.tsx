@@ -82,7 +82,7 @@ const TranscriptRow: React.FC<TranscriptRowProps> = ({ segment, index, onUpdate,
           <button
             type="button"
             onClick={() => onDelete(index)}
-            aria-label="刪除這一段"
+            aria-label="刪除這一句"
             className="ml-auto p-1 rounded text-slate-300 hover:text-red-600 hover:bg-red-50 transition-colors"
           >
             <Trash2 className="w-3.5 h-3.5" />

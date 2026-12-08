@@ -64,7 +64,7 @@ test.describe('對調這段的講者', () => {
 
     await page.getByRole('button', { name: '對調 05:00 起這段的講者' }).click();
     expect(await speakers(page)).toEqual(['講者 1', '講者 2', '講者 1', '講者 2', '講者 1', '講者 2']);
-    await expect(page.getByRole('status')).toContainText('已對調 05:00 起這段的「講者 2」和「講者 1」（2 段）');
+    await expect(page.getByRole('status')).toContainText('已對調 05:00 起這段的「講者 2」和「講者 1」（2 句）');
 
     await page.getByRole('button', { name: '復原' }).click();
     expect(await speakers(page)).toEqual(['講者 1', '講者 2', '講者 2', '講者 1', '講者 1', '講者 2']);
