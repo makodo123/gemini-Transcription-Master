@@ -26,3 +26,7 @@ dist-ssr
 # Tests
 test-results
 playwright-report
+
+# 環境變數檔（可能含 API Key）
+.env
+.env.*

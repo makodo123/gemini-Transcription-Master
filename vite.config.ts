@@ -29,9 +29,9 @@ const contentSecurityPolicy = (): Plugin => ({
 
 export default defineConfig({
   base: '/gemini-Transcription-Master/',
+  // 開發伺服器只開給本機：綁 0.0.0.0 會讓同一個網路的人都連得到，開發伺服器不是設計來對外公開的
   server: {
     port: 3000,
-    host: '0.0.0.0',
   },
   plugins: [react(), contentSecurityPolicy()],
   resolve: {

@@ -26,3 +26,12 @@ test('免費方案的隱私提醒：上傳區與 API Key 視窗都有', async ({
   await page.locator('header button').click();
   await expect(page.getByRole('dialog').getByText(/免費方案的 API Key，Google 可能會用送出的音訊改進產品/)).toBeVisible();
 });
+
+test('被別的網頁用 iframe 嵌入時不執行（防止點擊劫持）', async ({ page, openApp }) => {
+  await openApp();
+  const url = page.url();
+  await page.setContent(`<iframe src="${url}" style="width:800px;height:400px"></iframe>`);
+  const frame = page.frameLocator('iframe');
+  await expect(frame.getByText('為了安全，這個網站不能在其他網頁裡開啟')).toBeVisible();
+  await expect(frame.getByRole('heading', { name: '上傳錄音' })).toHaveCount(0);
+});
