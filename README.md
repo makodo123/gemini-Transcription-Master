@@ -92,7 +92,7 @@ npm run test:e2e  # 端到端測試（Playwright，tests/e2e）
 ```
 
 - 單元測試涵蓋時間解析、SRT 產生、錯誤訊息與額度說明、分段解碼（WAV 讀取、MP3／M4A 音框解析）、進度與講者名單保存、各模型速度紀錄、模型選擇與自動換模型、API 重試邏輯與幾個元件。
-- 端到端測試在真實的 Chromium 裡操作建置後的網站，Gemini API 用假的回應代替，不需要 API Key。第一次執行前先 `npx playwright install chromium`。
+- 端到端測試在真實的 Chromium 裡操作建置後的網站，Gemini API 用假的回應代替，不需要 API Key。第一次執行前先 `npx playwright install chromium`。執行前請先關掉 `npm run dev`：Vite 8 不允許同一個專案同時跑兩個開發伺服器，測試會自己啟動一個。
 - 每次 push 和 PR，GitHub Actions 會自動跑上面三項（`.github/workflows/test.yml`）。
 
 ### 部署
