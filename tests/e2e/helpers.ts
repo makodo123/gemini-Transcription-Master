@@ -73,6 +73,8 @@ export class GeminiMock {
   readonly models: string[] = [];
   /** 每次請求給模型的指示 */
   readonly prompts: string[] = [];
+  /** 送到 Gemini 的每個網址，以及有沒有用標頭帶 API Key */
+  readonly calls: { url: string; keyInHeader: boolean }[] = [];
   /** 這組 API Key 列得出的模型；listError 設定時列模型會失敗 */
   available = ['gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-2.5-flash'];
   listError: { error: { code: number; message: string; status: string } } | null = null;
@@ -113,6 +115,9 @@ export const test = base.extend<{ gemini: GeminiMock; dialogs: Dialogs; openApp:
     await page.route('**/*', async route => {
       const url = route.request().url();
       if (url.startsWith('http://localhost')) return route.continue();
+      if (url.includes('generativelanguage.googleapis.com')) {
+        mock.calls.push({ url, keyInHeader: !!(await route.request().headerValue('x-goog-api-key')) });
+      }
       if (url.includes('generativelanguage.googleapis.com') && route.request().method() === 'GET') {
         // 列出模型：驗證 API Key、模型停用時找替代模型
         if (mock.listError) return route.fulfill({ status: mock.listError.error.code, contentType: 'application/json', body: JSON.stringify(mock.listError) });

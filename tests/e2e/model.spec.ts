@@ -50,3 +50,14 @@ test('兩個模型都擋下時，那一段失敗並說明原因與模型', async
   await expect(page.getByRole('button', { name: /重試失敗的 3 段/ })).toBeVisible({ timeout: 60_000 });
   await expect(page.locator('textarea').first()).toHaveValue(/內容安全規則.*gemini-3\.8-flash，結束原因 none/);
 });
+
+test('呼叫 Gemini 用 v1beta，API Key 放在標頭、不出現在網址裡', async ({ page, openApp, gemini }) => {
+  await openApp();
+  await transcribe(page);
+  expect(gemini.calls.length).toBeGreaterThan(0);
+  for (const call of gemini.calls) {
+    expect(call.url).toContain('/v1beta/');
+    expect(call.url).not.toContain('test-key-1234');
+    expect(call.keyInHeader).toBe(true);
+  }
+});

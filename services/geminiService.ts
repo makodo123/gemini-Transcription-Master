@@ -3,6 +3,13 @@ import { TranscriptSegment, SpeakerHint } from "../types";
 import { blobToBase64, parseTimeStringToSeconds } from "../utils/audioUtils";
 import { isRateLimitError, isModelNotFoundError, parseGeminiError, ErrorType } from "../utils/errorHandling";
 
+/**
+ * SDK 3 起預設改用正式版 API（v1），但部分 preview 模型（例如選單裡的 gemini-3-flash-preview）
+ * 只在 v1beta 提供，所以明確指定 v1beta，行為和升級前一樣。
+ */
+export const GEMINI_API_VERSION = 'v1beta';
+const createClient = (apiKey: string) => new GoogleGenAI({ apiKey, apiVersion: GEMINI_API_VERSION });
+
 // 預設用 3.6 Flash：實測 3.8 會擋下部分音訊，預覽版的 3 Flash 則沒有下架日期但 Google 已建議改用 3.6
 export const MODEL_NAME = 'gemini-3.6-flash';
 
@@ -81,7 +88,7 @@ export const pickFallbackModel = (models: ModelInfo[], exclude: string): string 
 
 /** 列出這組 API Key 可用的模型（不耗額度） */
 const listModels = async (apiKey: string, pageSize = 100): Promise<ModelInfo[]> => {
-  const ai = new GoogleGenAI({ apiKey });
+  const ai = createClient(apiKey);
   const pager = await ai.models.list({ config: { pageSize } });
   const models: ModelInfo[] = [];
   for await (const model of pager) models.push(model);
@@ -252,7 +259,7 @@ export const transcribeChunk = async (
   const log: RequestLogEntry = { chunk: chunkIndex + 1, attempt: ++attempt, startedAt: performance.now(), ms: 0, ok: false, uploadMB: 0 };
   requestLog.push(log);
   try {
-    const ai = new GoogleGenAI({ apiKey });
+    const ai = createClient(apiKey);
     const base64Audio = await blobToBase64(audioBlob);
     options?.signal?.throwIfAborted();
     log.uploadMB = +(base64Audio.length / 1e6).toFixed(1);

@@ -4,8 +4,9 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 // 用假的 SDK 取代真正的 Gemini 呼叫
 const generateContent = vi.fn();
 const listModels = vi.fn();
+const clientOptions: unknown[] = [];
 vi.mock('@google/genai', () => ({
-  GoogleGenAI: class { models = { generateContent, list: listModels }; },
+  GoogleGenAI: class { models = { generateContent, list: listModels }; constructor(options: unknown) { clientOptions.push(options); } },
   ThinkingLevel: { MINIMAL: 'MINIMAL', LOW: 'LOW' },
   Type: { ARRAY: 'ARRAY', OBJECT: 'OBJECT', STRING: 'STRING' },
 }));
@@ -299,5 +300,14 @@ describe('被擋下的段落改用另一個模型', () => {
     generateContent.mockResolvedValue(reply([]));
     await transcribeChunk(audio, 'key', 0, 0, { maxRetries: 0 });
     expect(generateContent).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('SDK 設定', () => {
+  it('固定使用 v1beta（SDK 3 預設改成 v1，部分 preview 模型只在 v1beta）', async () => {
+    clientOptions.length = 0;
+    generateContent.mockResolvedValue(reply([]));
+    await transcribeChunk(audio, 'key', 0, 0);
+    expect(clientOptions.at(-1)).toEqual({ apiKey: 'key', apiVersion: 'v1beta' });
   });
 });
