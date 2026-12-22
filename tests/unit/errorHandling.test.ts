@@ -1,11 +1,18 @@
 import { describe, it, expect } from 'vitest';
-import { quotaAdvice, isDailyQuotaError, parseGeminiError, parseAudioError, isRateLimitError, ErrorType } from '../../utils/errorHandling';
+import { quotaAdvice, isDailyQuotaError, parseGeminiError, parseAudioError, isRateLimitError, isOverloadedError, ErrorType } from '../../utils/errorHandling';
 
 /** SDK 拋出的錯誤訊息通常包含 HTTP 狀態與整段 JSON */
 const apiError = (code: number, message: string, status: string) =>
   new Error(`got status: ${code}. ${JSON.stringify({ error: { code, message, status } })}`);
 
 describe('parseGeminiError', () => {
+  it.each([429, 14290, 503, 404])('回覆不能用時附的字數（%i）不會被當成錯誤代碼', chars => {
+    const error = new Error(`Gemini returned invalid JSON (model=gemini-3.6-flash, finishReason=MAX_TOKENS, blockReason=none, chars=${chars})`);
+    expect(isRateLimitError(error)).toBe(false);
+    expect(isOverloadedError(error)).toBe(false);
+    expect(parseGeminiError(error).userMessage).toContain('回覆太長被截斷');
+  });
+
   it('API Key 無效：不可重試', () => {
     const e = parseGeminiError(apiError(400, 'API key not valid. Please pass a valid API key.', 'INVALID_ARGUMENT'));
     expect(e.type).toBe(ErrorType.INVALID_API_KEY);

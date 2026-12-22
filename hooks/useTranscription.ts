@@ -211,7 +211,7 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
   const updateSegment = useCallback((index: number, field: keyof TranscriptSegment, value: string | number) => {
     setTranscripts(prev => {
       const newTranscripts = [...prev];
-      newTranscripts[index] = { ...newTranscripts[index], [field]: value };
+      newTranscripts[index] = { ...newTranscripts[index], [field]: value, ...(field === 'startTimeSeconds' && { timeEdited: true }) };
       // 改了時間就依時間重新排序，畫面順序和匯出一致
       return field === 'startTimeSeconds'
         ? newTranscripts.sort((a, b) => a.startTimeSeconds - b.startTimeSeconds)
@@ -219,7 +219,7 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
     });
   }, []);
 
-  // start：開始（有未完成進度時詢問是否續傳）；retryFailed：只重送失敗的段落，沿用畫面上（可能已編輯過）的逐字稿；
+  // start：開始（有未完成進度就從中斷處繼續）；retryFailed：只重送失敗的段落，沿用畫面上（可能已編輯過）的逐字稿；
   // restart：捨棄目前結果與進度，整個重新轉錄
   const start = async (mode: TranscribeMode = 'start') => {
     if (!file || !apiKey || startingRef.current) return;
@@ -267,29 +267,13 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
     // 剛改的內容可能還沒寫進進度（延遲寫入），續傳前先寫好
     if (mode === 'start' && ownsProgress) updateProgressTranscripts(file.name, file.size, transcriptsRef.current);
     // 檢查是否有保存的進度
-    let savedProgress = mode === 'start' ? loadProgress(file.name, file.size) : null;
+    const savedProgress = mode === 'start' ? loadProgress(file.name, file.size) : null;
     if (retryChunks) {
       setTranscripts(prev => prev.filter(t => t.failedChunk === undefined));
     } else if (savedProgress) {
-      const shouldResume = window.confirm(
-        `這個檔案有上次未完成的轉錄（已完成 ${savedProgress.processedChunks} / ${savedProgress.totalChunks} 段）。\n\n` +
-        `按「確定」：從中斷處繼續\n按「取消」：捨棄先前的進度，從頭開始`
-      );
-
-      if (shouldResume) {
-        claimProgress(file.name, file.size);
-        // 失敗片段的佔位段落拿掉，這些片段會重送
-        setTranscripts(savedProgress.transcripts.filter(t => t.failedChunk === undefined).map(withId));
-        setStats({
-          totalChunks: savedProgress.totalChunks,
-          processedChunks: savedProgress.processedChunks,
-          currentAction: '從上次中斷處繼續…'
-        });
-      } else {
-        clearProgress(file.name, file.size);
-        savedProgress = null;
-        setTranscripts([]);
-      }
+      claimProgress(file.name, file.size);
+      // 失敗片段的佔位段落拿掉，這些片段會重送
+      setTranscripts(savedProgress.transcripts.filter(t => t.failedChunk === undefined).map(withId));
     } else {
       setTranscripts([]);
     }

@@ -149,8 +149,18 @@ function App() {
   const transcriptOwner = currentFile ?? restoredFrom;
   useEffect(() => {
     if (transcripts.length === 0 || !transcriptOwner) return;
-    const timer = setTimeout(() => saveLastTranscript(transcriptOwner.fileName, transcriptOwner.fileSize, transcripts), 1000);
-    return () => clearTimeout(timer);
+    const cancel = () => {
+      clearTimeout(timer);
+      window.removeEventListener('pagehide', save);
+    };
+    const save = () => {
+      cancel();
+      saveLastTranscript(transcriptOwner.fileName, transcriptOwner.fileSize, transcripts);
+    };
+    const timer = setTimeout(save, 1000);
+    // 這一秒內就關掉頁面：馬上存，否則剛轉錄完成（進度已清除）的逐字稿會整份消失
+    window.addEventListener('pagehide', save);
+    return cancel;
   }, [transcripts, transcriptOwner?.fileName, transcriptOwner?.fileSize]);
 
   // 畫面上沒有逐字稿時（例如換了新檔案），重新讀取保存的那一份，提供找回
@@ -244,12 +254,31 @@ function App() {
     }
   };
 
+  /** 不要續傳，捨棄進度從頭轉錄 */
+  const handleStartOver = () => {
+    if (!pendingForFile || !window.confirm(
+      `確定要從頭開始嗎？已完成的 ${pendingForFile.processedChunks} / ${pendingForFile.totalChunks} 段會刪除，重新轉錄會再用一次 API 額度。`
+    )) return;
+    setHintsFromBefore(false);
+    transcription.start('restart');
+  };
+
+  // 還沒轉錄的段數（轉錄中、停止或暫停時）；失敗的段落另外計算
+  const { totalChunks, processedChunks } = transcription.stats;
+  const unfinishedCount = status === AppStatus.PROCESSING ? totalChunks - processedChunks
+    : status !== AppStatus.IDLE && pendingForFile ? pendingForFile.totalChunks - pendingForFile.processedChunks - failedCount
+    : 0;
+  const missing = [
+    unfinishedCount > 0 && `${unfinishedCount} 段還沒轉錄`,
+    failedCount > 0 && `${failedCount} 段轉錄失敗`,
+  ].filter(Boolean).join('、');
+
   // 下載與複製都略過轉錄失敗的佔位段落
   const exportable = () => transcripts.filter(t => t.failedChunk === undefined);
 
-  // 還有失敗的段落時先提醒
+  // 內容不完整（還沒轉完、有失敗的段落）時先提醒
   const downloadFile = (extension: string, content: () => string) => {
-    if (failedCount > 0 && !window.confirm(`還有 ${failedCount} 段轉錄失敗，下載的檔案會缺少這些段落。\n\n仍要下載嗎？`)) return;
+    if (missing && !window.confirm(`還有 ${missing}，下載的檔案會缺少這些段落。\n\n仍要下載嗎？`)) return;
     // 找回的逐字稿還沒選音檔時，沿用保存時的原檔名
     downloadText(`${baseFileName(file?.name ?? restoredFrom?.fileName)}.${extension}`, content());
     setExportedTranscripts(transcripts);
@@ -281,7 +310,7 @@ function App() {
       }
     }
     setExportedTranscripts(transcripts);
-    showCopyNotice(failedCount > 0 ? `已複製（略過 ${failedCount} 段轉錄失敗）` : '已複製');
+    showCopyNotice(missing ? `已複製（缺少：${missing}）` : '已複製');
   };
 
   return (
@@ -335,6 +364,7 @@ function App() {
             onSelectFile={selectFile}
             onDiscardPending={discardPending}
             onStart={handleStart}
+            onStartOver={handleStartOver}
             onRetryFailed={() => transcription.start('retryFailed')}
             onStop={transcription.stop}
           />

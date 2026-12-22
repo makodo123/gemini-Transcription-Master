@@ -37,6 +37,8 @@ interface UploadCardProps {
   onSelectFile: (file: File) => void;
   onDiscardPending: (target: ProgressSummary) => void;
   onStart: () => void;
+  /** 有未完成的進度時，不續傳、從頭開始 */
+  onStartOver: () => void;
   onRetryFailed: () => void;
   onStop: () => void;
 }
@@ -44,7 +46,7 @@ interface UploadCardProps {
 /** 上傳區：未完成進度提醒、選檔（點擊、拖曳、鍵盤）、音檔資訊與開始／停止按鈕 */
 const UploadCard: React.FC<UploadCardProps> = ({
   file, fileDuration, fileEstimate, status, isBusy, canStart, startLabel, failedCount,
-  pendingForFile, pendingOthers, fileError, speakerHints, onSpeakerHintsChange, speakerHintsFromBefore, speakerHintsApplyNextTime, model, onModelChange, onSelectFile, onDiscardPending, onStart, onRetryFailed, onStop,
+  pendingForFile, pendingOthers, fileError, speakerHints, onSpeakerHintsChange, speakerHintsFromBefore, speakerHintsApplyNextTime, model, onModelChange, onSelectFile, onDiscardPending, onStart, onStartOver, onRetryFailed, onStop,
 }) => {
   const [isDragging, setIsDragging] = useState(false);
   // 開始、停止、重試按鈕在同一個位置互相取代：連點兩下時，第二下會按到剛換上的按鈕（例如一開始就停止）。
@@ -210,6 +212,15 @@ const UploadCard: React.FC<UploadCardProps> = ({
                 >
                   重試失敗的 {failedCount} 段
                   <RefreshCw className="w-4 h-4" />
+                </button>
+              )}
+              {startLabel === '繼續轉錄' && (
+                <button
+                  onClick={singleClick(onStartOver)}
+                  disabled={!canStart}
+                  className="px-4 py-2.5 rounded-lg font-medium text-slate-600 hover:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed transition-colors"
+                >
+                  從頭開始
                 </button>
               )}
               <button

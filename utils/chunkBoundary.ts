@@ -155,6 +155,8 @@ const pickFuller = (x: TranscriptSegment, y: TranscriptSegment, afterY: Transcri
  * 找不到相同的句子（例如切點附近沒人說話）時回傳 null，由呼叫端照時間取捨。
  */
 export const mergeOverlap = (tail: TranscriptSegment[], head: TranscriptSegment[], cut: number): TranscriptSegment[] | null => {
+  // 有一邊在切點附近完全沒有句子：不可能重複，另一邊聽到的全部保留，否則照時間取捨會兩邊都不留
+  if (tail.length === 0 || head.length === 0) return [...tail, ...head];
   const pairs = alignSegments(tail, head);
   if (pairs.length === 0) return null;
   const picked = pairs.map(([i, j]) => pickFuller(tail[i], head[j], head[j + 1], cut));
@@ -193,13 +195,13 @@ export const mergeOverlap = (tail: TranscriptSegment[], head: TranscriptSegment[
 
 /**
  * 前後兩段都轉好後，把逐字稿裡切點附近先照時間放的句子換成接合好的。
- * 使用者已經改過或刪掉其中的句子時不動，以免蓋掉修改。
+ * 使用者已經改過（文字或時間）或刪掉其中的句子時不動，以免蓋掉修改。
  */
 export const stitchBoundary = (transcripts: TranscriptSegment[], left: ChunkEdges, right: ChunkEdges, cut: number): TranscriptSegment[] => {
   const raw = [...left.tail, ...right.head];
   const shown = new Set([...left.shown, ...right.shown]);
   const current = new Map(transcripts.map(s => [s.id, s]));
-  if (raw.some(s => s.id && shown.has(s.id) && current.get(s.id)?.text !== s.text)) return transcripts;
+  if (raw.some(s => s.id && shown.has(s.id) && (current.get(s.id)?.text !== s.text || current.get(s.id)?.timeEdited))) return transcripts;
 
   const merged = mergeOverlap(left.tail, right.head, cut);
   if (!merged) return transcripts;

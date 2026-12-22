@@ -47,6 +47,21 @@ describe('progressStorage', () => {
     expect(listProgress()).toEqual([]);
   });
 
+  it('欄位壞掉時只採用合理的部分：段落編號、講者名單', () => {
+    const put = (fields: object) => {
+      localStorage.clear();
+      localStorage.setItem('transcription_progress:5:a.mp3', JSON.stringify({
+        fileName: 'a.mp3', fileSize: 5, transcripts: segments, processedChunks: 1, totalChunks: 3, timestamp: Date.now(), ...fields,
+      }));
+      return loadProgress('a.mp3', 5);
+    };
+    expect(put({ completedChunks: ['x', null, 1, 99] })).toMatchObject({ completedChunks: [1], processedChunks: 1 });
+    expect(put({ processedChunks: -5 })).toMatchObject({ completedChunks: [], processedChunks: 0 });
+    expect(put({ processedChunks: undefined })).toMatchObject({ completedChunks: [], processedChunks: 0 });
+    expect(put({ speakers: [null, 5, { name: '王小明', role: '' }] })?.speakers).toEqual([{ name: '王小明', role: '' }]);
+    expect(put({ totalChunks: -1 })).toBeNull();
+  });
+
   it('壞掉的資料不會讓頁面出錯', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     localStorage.setItem('transcription_progress', '{not json');

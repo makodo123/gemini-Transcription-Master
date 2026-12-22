@@ -39,6 +39,8 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
   const [playable, setPlayable] = useState(true);
   const [currentTime, setCurrentTime] = useState(0);
   const canPlay = !!audioUrl && playable;
+  // 全部刪掉、或全部轉錄失敗時，沒有內容可以帶走
+  const canExport = transcripts.some(t => t.failedChunk === undefined);
   // 換了音檔：上一個檔案不能播，不代表這個也不能
   useEffect(() => {
     setPlayable(true);
@@ -107,7 +109,8 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
           </button>
           <button
             onClick={onCopy}
-            className="text-xs sm:text-sm text-slate-600 hover:bg-slate-100 font-medium px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1"
+            disabled={!canExport}
+            className="disabled:opacity-50 disabled:pointer-events-none text-xs sm:text-sm text-slate-600 hover:bg-slate-100 font-medium px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1"
           >
             {copyNotice ? <Check className="w-4 h-4 text-green-600" /> : <Copy className="w-4 h-4" />}
             {copyNotice ?? '複製全文'}
@@ -125,14 +128,16 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
           <div className="h-5 w-px bg-slate-200 mx-1"></div>
           <button
             onClick={onDownloadTxt}
-            className="text-xs sm:text-sm text-indigo-600 hover:text-indigo-800 font-medium px-3 py-1.5 bg-indigo-50 rounded-lg hover:bg-indigo-100 transition-colors flex items-center gap-1"
+            disabled={!canExport}
+            className="disabled:opacity-50 disabled:pointer-events-none text-xs sm:text-sm text-indigo-600 hover:text-indigo-800 font-medium px-3 py-1.5 bg-indigo-50 rounded-lg hover:bg-indigo-100 transition-colors flex items-center gap-1"
           >
             <FileDown className="w-4 h-4" />
             下載 TXT
           </button>
           <button
             onClick={onDownloadSrt}
-            className="text-xs sm:text-sm text-white hover:bg-indigo-700 font-medium px-3 py-1.5 bg-indigo-600 rounded-lg transition-colors flex items-center gap-1 shadow-sm"
+            disabled={!canExport}
+            className="disabled:opacity-50 disabled:pointer-events-none text-xs sm:text-sm text-white hover:bg-indigo-700 font-medium px-3 py-1.5 bg-indigo-600 rounded-lg transition-colors flex items-center gap-1 shadow-sm"
           >
             <FileOutput className="w-4 h-4" />
             下載 SRT 字幕

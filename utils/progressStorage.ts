@@ -59,15 +59,19 @@ const remove = (key: string): void => {
 const parse = (value: unknown): SavedProgress | null => {
   const progress = value as SavedProgress | null;
   if (!progress || typeof progress.fileName !== 'string' || typeof progress.fileSize !== 'number'
-    || !validSegments(progress.transcripts) || !Number.isInteger(progress.totalChunks)
+    || !validSegments(progress.transcripts) || !Number.isInteger(progress.totalChunks) || progress.totalChunks < 1
     || typeof progress.timestamp !== 'number' || Date.now() - progress.timestamp > MAX_AGE_MS) return null;
+  const { totalChunks, processedChunks } = progress;
+  // 舊版進度只記錄「前 N 段已完成」，轉成片段編號清單
+  const completedChunks = Array.from({ length: totalChunks }, (_, i) => i).filter(i =>
+    Array.isArray(progress.completedChunks) ? progress.completedChunks.includes(i) : i < processedChunks);
   return {
     ...progress,
-    // 舊版進度只記錄「前 N 段已完成」，轉成片段編號清單
-    completedChunks: Array.isArray(progress.completedChunks)
-      ? progress.completedChunks
-      : Array.from({ length: progress.processedChunks }, (_, i) => i),
-    speakers: Array.isArray(progress.speakers) ? progress.speakers : [],
+    completedChunks,
+    processedChunks: completedChunks.length,
+    speakers: Array.isArray(progress.speakers)
+      ? progress.speakers.filter(h => typeof h?.name === 'string' && typeof h?.role === 'string')
+      : [],
     // 舊版沒有；格式不對的那幾段不用，接合時會改成照時間取捨
     edges: Object.fromEntries(Object.entries(progress.edges ?? {}).filter(([, e]) =>
       validSegments(e?.head) && validSegments(e?.tail) && Array.isArray(e?.shown))),

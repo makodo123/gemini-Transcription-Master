@@ -90,6 +90,14 @@ describe('用文字接合前後兩段', () => {
     expect(texts(result)).toEqual(['前一段的最後一句話', '後面接著討論其他事情']);
   });
 
+  it('有一段在切點附近完全沒有句子：另一段聽到的不能丟掉', () => {
+    expect(texts(join([[100, '前面的內容'], [303, '最後一句，謝謝大家參加']], []))).toEqual(['前面的內容', '最後一句，謝謝大家參加']);
+    expect(texts(join([[100, '前面的內容']], [[295, '這句在切點之前說的'], [320, '後面的內容']]))).toEqual(['前面的內容', '這句在切點之前說的', '後面的內容']);
+    // 很短的句子也一樣
+    expect(texts(join([[100, '前面的內容'], [299, '好。']], [[340, '後面的內容']]))).toEqual(['前面的內容', '好。', '後面的內容']);
+    expect(texts(join([[100, '前面的內容']], [[298, '好。'], [305, '對']]))).toEqual(['前面的內容', '好。', '對']);
+  });
+
   it('切點前後的講者各用各段的名稱；已改名的沿用', () => {
     const left: Row[] = [[290, '你下班之後喜歡做什麼？', '講者 1'], [304, HIKING, '講者 2']];
     const right: Row[] = [[290, '你下班之後喜歡做什麼？', '講者 2'], [304, HIKING, '講者 1']];
@@ -101,5 +109,7 @@ describe('用文字接合前後兩段', () => {
     const left: Row[] = [[285, '你下班之後喜歡做什麼？'], [290, HIKING]], right: Row[] = [[290, HIKING], [306, TEAM]];
     expect(texts(join(left, right, s => s.map(x => x.id === 'a1' ? { ...x, text: '改過的內容' } : x)))).toEqual(['你下班之後喜歡做什麼？', '改過的內容', TEAM]);
     expect(texts(join(left, right, s => s.filter(x => x.id !== 'a1')))).toEqual(['你下班之後喜歡做什麼？', TEAM]);
+    const retimed = join(left, right, s => s.map(x => x.id === 'a1' ? { ...x, startTimeSeconds: 288, timeEdited: true } : x));
+    expect(retimed.map(x => [x.startTimeSeconds, x.text])).toEqual([[285, '你下班之後喜歡做什麼？'], [288, HIKING], [306, TEAM]]);
   });
 });

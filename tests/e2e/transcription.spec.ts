@@ -99,8 +99,9 @@ test('停止後馬上重新開始：舊的一輪不再送請求，結果不重�
   expect(fetchTimes.filter(t => t > stopAt)).toHaveLength(3);
 });
 
-test('停止時說明進度已保存；按「繼續轉錄」會問要不要續傳，並寫清楚「取消」的後果', async ({ page, openApp, gemini, dialogs }) => {
-  gemini.handler = async chunk => (chunk === 0 ? [{ speaker: 'A', timestamp: '00:05', text: 'c0' }] : 'hang');
+test('停止時說明進度已保存；「從頭開始」要先確認，取消不會刪掉進度；「繼續轉錄」直接接著做', async ({ page, openApp, gemini, dialogs }) => {
+  let hang = true;
+  gemini.handler = async chunk => (chunk === 0 || !hang ? [{ speaker: 'A', timestamp: '00:05', text: `c${chunk}` }] : 'hang');
   await openApp();
   await page.setInputFiles('input[type=file]', meetingWav());
   await startButton(page).click();
@@ -109,11 +110,35 @@ test('停止時說明進度已保存；按「繼續轉錄」會問要不要續�
   await expect(page.getByText('已停止', { exact: true })).toBeVisible();
   await expect(page.getByText('已完成的段落都已保存，按「繼續轉錄」可以從中斷處接著做。')).toBeVisible();
 
+  const startOver = page.getByRole('button', { name: '從頭開始' });
   dialogs.answer = false;
+  await startOver.click();
+  await expect.poll(() => dialogs.last()).toContain('已完成的 1 / 3 段會刪除');
+  expect((await progressInStorage(page)).completedChunks).toEqual([0]);
+  expect(await transcriptTexts(page)).toEqual(['c0']);
+
+  // 續傳不再跳出詢問（以前按「取消」或 Esc 會刪掉進度）
+  hang = false;
+  const asked = dialogs.messages.length;
   await continueButton(page).click();
-  await expect.poll(() => dialogs.last()).toContain('按「取消」：捨棄先前的進度，從頭開始');
-  expect(dialogs.last()).toContain('已完成 1 / 3 段');
-  expect(dialogs.last()).toContain('按「確定」：從中斷處繼續');
+  await expect(page.getByText('完成！', { exact: true })).toBeVisible({ timeout: 60_000 });
+  expect(dialogs.messages.length).toBe(asked);
+  expect(gemini.requests.filter(c => c === 0)).toHaveLength(1);
+  await expect(startOver).toHaveCount(0);
+});
+
+test('「從頭開始」確認後，全部段落重新轉錄', async ({ page, openApp, gemini }) => {
+  let round = 1;
+  gemini.handler = async chunk => (chunk === 0 || round === 2 ? [{ speaker: 'A', timestamp: '00:05', text: `第${round}輪${chunk}` }] : 'hang');
+  await openApp();
+  await page.setInputFiles('input[type=file]', meetingWav());
+  await startButton(page).click();
+  await expect(page.locator('textarea')).toHaveCount(1);
+  await page.getByRole('button', { name: '停止轉錄' }).click();
+  round = 2;
+  await page.getByRole('button', { name: '從頭開始' }).click();
+  await expect(page.getByText('完成！', { exact: true })).toBeVisible({ timeout: 60_000 });
+  expect(await transcriptTexts(page)).toEqual(['第2輪0', '第2輪1', '第2輪2']);
 });
 
 test('重新打開頁面時提醒未完成的轉錄，可以捨棄', async ({ page, openApp }) => {

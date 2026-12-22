@@ -35,12 +35,21 @@ export class AppError extends Error {
   }
 }
 
+/** 我們自己產生的錯誤：Gemini 有回覆，但沒有內容或不是 JSON */
+const UNUSABLE_REPLY = /^(No response from Gemini|Gemini returned invalid JSON)/;
+
+/** 錯誤訊息是否符合；「有回覆但不能用」的訊息附有字數，剛好是 429、503 時不能當成錯誤代碼 */
+const messageMatches = (error: unknown, pattern: RegExp): boolean => {
+  const message = String((error as Error)?.message || error);
+  return !UNUSABLE_REPLY.test(message) && pattern.test(message);
+};
+
 export const isRateLimitError = (error: unknown): boolean =>
-  /429|RESOURCE_EXHAUSTED|quota|rate limit/i.test(String((error as Error)?.message || error));
+  messageMatches(error, /\b429\b|RESOURCE_EXHAUSTED|quota|rate limit/i);
 
 /** 模型太多人用、暫時忙不過來（503、或一直沒回應）：過一會兒會恢復，別的模型可能沒事 */
 export const isOverloadedError = (error: unknown): boolean =>
-  /\b50[34]\b|UNAVAILABLE|DEADLINE_EXCEEDED|overloaded|high demand|timed out/i.test(String((error as Error)?.message || error));
+  messageMatches(error, /\b50[34]\b|UNAVAILABLE|DEADLINE_EXCEEDED|overloaded|high demand|timed out/i);
 
 /** 429 的回應常附上建議等幾秒；沒有就是 null */
 export const suggestedRetryMs = (error: unknown): number | null => {
@@ -81,6 +90,24 @@ export const isModelNotFoundError = (error: unknown): boolean => {
  */
 export const parseGeminiError = (error: any): AppError => {
   const errorMessage = error?.message || error?.toString() || '';
+
+  // 有回覆但不能用：要最先判斷，訊息裡附的字數等數字才不會被當成下面的錯誤代碼
+  if (UNUSABLE_REPLY.test(errorMessage)) {
+    // 附上模型與結束原因，使用者回報問題時才知道發生了什麼
+    const found = errorMessage.match(/model=([^,)\s]+), finishReason=([^,)\s]+)/);
+    const detail = found ? `（${found[1]}，結束原因 ${found[2]}）` : '';
+    // 被安全規則或版權偵測擋下時，同一段音訊重送也是一樣的結果，不重試
+    if (/finishReason=(SAFETY|PROHIBITED_CONTENT|BLOCKLIST|SPII)|blockReason=(SAFETY|PROHIBITED_CONTENT|BLOCKLIST|OTHER)/i.test(errorMessage)) {
+      return new AppError(ErrorType.API_ERROR, errorMessage, 'Gemini 因內容安全規則沒有回傳逐字稿。可以改選其他轉錄模型後再重試' + detail, false);
+    }
+    if (/finishReason=RECITATION/i.test(errorMessage)) {
+      return new AppError(ErrorType.API_ERROR, errorMessage, 'Gemini 認為這段聲音可能是受版權保護的內容（例如音樂）而沒有回傳逐字稿。可以改選其他轉錄模型後再重試' + detail, false);
+    }
+    if (/finishReason=MAX_TOKENS/i.test(errorMessage)) {
+      return new AppError(ErrorType.API_ERROR, errorMessage, 'Gemini 的回覆太長被截斷（常見於長時間重複的聲音或雜音）。可以改選其他轉錄模型後再重試' + detail, true);
+    }
+    return new AppError(ErrorType.API_ERROR, errorMessage, 'Gemini 沒有回傳可用的逐字稿內容。可以改選其他轉錄模型後再重試' + detail, true);
+  }
 
   // API Key 錯誤
   if (/API key|API_KEY_INVALID|authentication|UNAUTHENTICATED/i.test(errorMessage)) {
@@ -143,23 +170,6 @@ export const parseGeminiError = (error: any): AppError => {
 
   if (/\b504\b|DEADLINE_EXCEEDED|timed? ?out/i.test(errorMessage)) {
     return new AppError(ErrorType.API_ERROR, errorMessage, 'Gemini 回應逾時', true);
-  }
-
-  if (/No response from Gemini|invalid JSON/i.test(errorMessage)) {
-    // 附上模型與結束原因，使用者回報問題時才知道發生了什麼
-    const found = errorMessage.match(/model=([^,)\s]+), finishReason=([^,)\s]+)/);
-    const detail = found ? `（${found[1]}，結束原因 ${found[2]}）` : '';
-    // 被安全規則或版權偵測擋下時，同一段音訊重送也是一樣的結果，不重試
-    if (/finishReason=(SAFETY|PROHIBITED_CONTENT|BLOCKLIST|SPII)|blockReason=(SAFETY|PROHIBITED_CONTENT|BLOCKLIST|OTHER)/i.test(errorMessage)) {
-      return new AppError(ErrorType.API_ERROR, errorMessage, 'Gemini 因內容安全規則沒有回傳逐字稿。可以改選其他轉錄模型後再重試' + detail, false);
-    }
-    if (/finishReason=RECITATION/i.test(errorMessage)) {
-      return new AppError(ErrorType.API_ERROR, errorMessage, 'Gemini 認為這段聲音可能是受版權保護的內容（例如音樂）而沒有回傳逐字稿。可以改選其他轉錄模型後再重試' + detail, false);
-    }
-    if (/finishReason=MAX_TOKENS/i.test(errorMessage)) {
-      return new AppError(ErrorType.API_ERROR, errorMessage, 'Gemini 的回覆太長被截斷（常見於長時間重複的聲音或雜音）。可以改選其他轉錄模型後再重試' + detail, true);
-    }
-    return new AppError(ErrorType.API_ERROR, errorMessage, 'Gemini 沒有回傳可用的逐字稿內容。可以改選其他轉錄模型後再重試' + detail, true);
   }
 
   // 默認為 API 錯誤，只附上錯誤代碼
