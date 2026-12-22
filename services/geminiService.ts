@@ -1,7 +1,7 @@
 import { GoogleGenAI, ThinkingConfig, ThinkingLevel, Type } from "@google/genai";
 import { TranscriptSegment, SpeakerHint } from "../types";
 import { blobToBase64, parseTimeStringToSeconds } from "../utils/audioUtils";
-import { isRateLimitError, isModelNotFoundError, parseGeminiError, ErrorType } from "../utils/errorHandling";
+import { isRateLimitError, isOverloadedError, suggestedRetryMs, isModelNotFoundError, parseGeminiError, ErrorType } from "../utils/errorHandling";
 
 /**
  * SDK 3 起預設改用正式版 API（v1），但部分 preview 模型（例如選單裡的 gemini-3-flash-preview）
@@ -87,9 +87,9 @@ export const pickFallbackModel = (models: ModelInfo[], exclude: string): string 
 };
 
 /** 列出這組 API Key 可用的模型（不耗額度） */
-const listModels = async (apiKey: string, pageSize = 100): Promise<ModelInfo[]> => {
+const listModels = async (apiKey: string): Promise<ModelInfo[]> => {
   const ai = createClient(apiKey);
-  const pager = await ai.models.list({ config: { pageSize } });
+  const pager = await ai.models.list({ config: { pageSize: 1000 } });
   const models: ModelInfo[] = [];
   for await (const model of pager) models.push(model);
   return models;
@@ -114,9 +114,11 @@ const switchToFallbackModel = async (apiKey: string, failedModel: string): Promi
   return next;
 };
 
-// 正常一段約 15–40 秒；連線卡住時不能永遠等下去，逾時就當成失敗重試
-export const REQUEST_TIMEOUT_MS = 5 * 60 * 1000;
+// 正常一段約 5–40 秒。Gemini 忙碌時實測會卡 4 分鐘才回錯誤，不值得等：逾時就當成忙碌，改用別的模型
+export const REQUEST_TIMEOUT_MS = 2 * 60 * 1000;
 const VALIDATE_TIMEOUT_MS = 15 * 1000;
+// 臨時改用的模型如果也很慢，不值得等：換下一個，或回頭重試原本的
+const ALTERNATIVE_TIMEOUT_MS = 90 * 1000;
 
 const withTimeout = <T,>(work: Promise<T>, ms: number, onTimeout?: () => void): Promise<T> =>
   new Promise((resolve, reject) => {
@@ -132,7 +134,8 @@ export type ApiKeyCheck = 'valid' | 'invalid' | 'unknown';
 /** 儲存前確認 API Key 有效：列模型不耗額度。網路問題等無法判斷時回傳 unknown */
 export const validateApiKey = async (apiKey: string): Promise<ApiKeyCheck> => {
   try {
-    await withTimeout(listModels(apiKey, 1), VALIDATE_TIMEOUT_MS);
+    // 只要第一頁：把模型全部列完要送幾十次請求
+    await withTimeout(createClient(apiKey).models.list({ config: { pageSize: 1 } }), VALIDATE_TIMEOUT_MS);
     return 'valid';
   } catch (error) {
     return parseGeminiError(error).type === ErrorType.INVALID_API_KEY ? 'invalid' : 'unknown';
@@ -176,6 +179,8 @@ interface TranscribeOptions {
   retryDelay?: number;
   /** 遇到請求次數過多（429）時呼叫，讓呼叫端降低同時數 */
   onRateLimited?: () => void;
+  /** 開始等待重試時告訴呼叫端原因，等完傳 null */
+  onWait?: (reason: 'busy' | 'quota' | 'other' | null) => void;
   /** 使用者按下停止時中斷請求與重試等待 */
   signal?: AbortSignal;
   /** 轉錄前填的講者（已用 cleanSpeakerHints 整理過） */
@@ -217,6 +222,8 @@ export const buildTranscriptionPrompt = (speakers: SpeakerHint[] = []): string =
     ...speakerRule,
     '3. 提供每一句話相對於音訊開頭的時間點 (格式: MM:SS)。',
     '4. 如果音訊包含多種語言，請主要轉錄為中文，保留專有名詞原文。',
+    // 實測聽不懂的音訊，模型會自己編出一整段通順但不存在的對話
+    '5. 只寫實際聽到的內容，不要猜測、補充或編造。聽不清楚的地方寫「［聽不清楚］」；完全沒有可辨識的說話內容時，回傳空陣列。',
   ].join('\n');
 };
 
@@ -232,8 +239,10 @@ const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
     }
   });
 
-// 429 需要等配額恢復，退避時間比一般錯誤長
-const RATE_LIMIT_RETRY_DELAY = 5000;
+// 429 要等額度恢復、503 要等模型不忙，太快重試只會白白用掉每分鐘的次數，等待時間比一般錯誤長
+const SLOW_RETRY_DELAY = 5000;
+// Google 建議等的時間超過這個就不照做（使用者會以為當掉），用完重試次數後暫停並說明
+const MAX_SUGGESTED_WAIT = 65_000;
 
 /** 每一次 API 請求的紀錄（含重試），用來找出長音檔轉錄慢在哪裡 */
 export interface RequestLogEntry {
@@ -247,8 +256,8 @@ export interface RequestLogEntry {
   outputTokens?: number;
   thinkingTokens?: number;
   model?: string;
-  /** 原本選的模型擋下了這一段，改用 model 轉錄成功 */
-  blockedModel?: string;
+  /** 原本選的模型沒辦法轉這一段，改用 model 轉錄成功 */
+  switchedFrom?: { model: string; reason: 'blocked' | 'busy' };
   error?: string;
 }
 
@@ -262,7 +271,7 @@ const transcribeWithRetry = async (
   chunkIndex: number,
   options: TranscribeOptions = {}
 ): Promise<TranscriptSegment[]> => {
-  const { maxRetries = 3, retryDelay = 1000, onRateLimited, signal } = options;
+  const { maxRetries = 3, retryDelay = 1000, onRateLimited, onWait, signal } = options;
   let lastError: Error | null = null;
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -273,13 +282,18 @@ const transcribeWithRetry = async (
       // 已停止、或 API Key 無效這類重試也不會成功的錯誤，直接拋出
       if (signal?.aborted || !parseGeminiError(error).retryable) throw error;
       const rateLimited = isRateLimitError(error);
-      if (rateLimited) onRateLimited?.();
+      const overloaded = !rateLimited && isOverloadedError(error);
+      if (rateLimited || overloaded) onRateLimited?.();
 
       if (attempt < maxRetries) {
         console.log(`Retry ${attempt + 1}/${maxRetries} for chunk ${chunkIndex + 1}`);
         // 每次重試的等待時間加倍
-        const baseDelay = rateLimited ? RATE_LIMIT_RETRY_DELAY : retryDelay;
-        await sleep(baseDelay * Math.pow(2, attempt), signal);
+        const backoff = (rateLimited || overloaded ? SLOW_RETRY_DELAY : retryDelay) * Math.pow(2, attempt);
+        const suggested = suggestedRetryMs(error);
+        const delay = suggested !== null && suggested <= MAX_SUGGESTED_WAIT ? Math.max(backoff, suggested + 500) : backoff;
+        onWait?.(rateLimited ? 'quota' : overloaded ? 'busy' : 'other');
+        await sleep(delay, signal);
+        onWait?.(null);
         if (signal?.aborted) throw error;
       }
     }
@@ -307,7 +321,7 @@ export const transcribeChunk = async (
 
     const prompt = buildTranscriptionPrompt(options?.speakers);
 
-    const generate = (model: string) => {
+    const generate = (model: string, timeoutMs = REQUEST_TIMEOUT_MS) => {
       // 使用者停止、或這次請求逾時，都要真的中斷連線
       const controller = new AbortController();
       const abort = () => controller.abort();
@@ -344,7 +358,7 @@ export const transcribeChunk = async (
         }
       }
     });
-      return withTimeout(request, REQUEST_TIMEOUT_MS, abort)
+      return withTimeout(request, timeoutMs, abort)
         .finally(() => options?.signal?.removeEventListener('abort', abort));
     };
 
@@ -355,12 +369,29 @@ export const transcribeChunk = async (
       response = await generate(model);
     } catch (error) {
       // 模型停用：換成替代模型馬上重送（不算重試次數）；找不到替代模型就照原錯誤往外丟
-      if (!isModelNotFoundError(error)) throw error;
-      const fallback = await switchToFallbackModel(apiKey, model);
-      if (!fallback) throw error;
-      model = fallback;
-      log.model = model;
-      response = await generate(model);
+      if (isModelNotFoundError(error)) {
+        const fallback = await switchToFallbackModel(apiKey, model);
+        if (!fallback) throw error;
+        model = fallback;
+        log.model = model;
+        response = await generate(model);
+      } else if (attempt % 2 === 0 && isOverloadedError(error) && !options?.signal?.aborted) {
+        // 等過一次還是忙：這一段先請別的模型轉，不要讓使用者一直等。都不行就照原本的錯誤繼續重試。
+        // 失敗的請求也算進每日額度（免費方案每個模型一天只有 20 次），所以隔一次才找別的模型
+        const busyModel = model;
+        for (const { id } of MODEL_CHOICES) {
+          if (response || id === busyModel) continue;
+          const reply = await generate(id, ALTERNATIVE_TIMEOUT_MS).catch(() => null);
+          if (!reply || isBlockedReply(reply)) continue;
+          response = reply;
+          model = id;
+          log.model = id;
+          log.switchedFrom = { model: busyModel, reason: 'busy' };
+        }
+        if (!response) throw error;
+      } else {
+        throw error;
+      }
     }
 
     // 選的模型擋下這一段：改用另一個模型再試一次，而不是讓這一段失敗。另一個也不行就照原本的原因回報
@@ -372,7 +403,7 @@ export const transcribeChunk = async (
       try {
         response = await generate(alternative);
         if (!isBlockedReply(response)) {
-          log.blockedModel = blockedModel;
+          log.switchedFrom = { model: blockedModel, reason: 'blocked' };
           model = alternative;
           log.model = model;
         } else {

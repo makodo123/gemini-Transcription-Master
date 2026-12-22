@@ -38,9 +38,28 @@ export class AppError extends Error {
 export const isRateLimitError = (error: unknown): boolean =>
   /429|RESOURCE_EXHAUSTED|quota|rate limit/i.test(String((error as Error)?.message || error));
 
+/** 模型太多人用、暫時忙不過來（503、或一直沒回應）：過一會兒會恢復，別的模型可能沒事 */
+export const isOverloadedError = (error: unknown): boolean =>
+  /\b50[34]\b|UNAVAILABLE|DEADLINE_EXCEEDED|overloaded|high demand|timed out/i.test(String((error as Error)?.message || error));
+
+/** 429 的回應常附上建議等幾秒；沒有就是 null */
+export const suggestedRetryMs = (error: unknown): number | null => {
+  const seconds = String((error as Error)?.message || error).match(/"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/)?.[1];
+  return seconds ? Number(seconds) * 1000 : null;
+};
+
 /** 429 是「今天的額度」用完（每日額度）；等一下再試沒有用，要等隔天重置 */
 export const isDailyQuotaError = (error: unknown): boolean =>
   /PerDay|requests per day|\bRPD\b/i.test(String((error as Error)?.message || error));
+
+/** 每日額度何時重置：Google 通常會附上還要幾秒 */
+const dailyReset = (error: unknown): string => {
+  const ms = suggestedRetryMs(error);
+  if (!ms || ms > 24 * 3600 * 1000) return '每日額度在太平洋時間午夜（約台灣時間下午 3 到 4 點）重置';
+  const minutes = Math.ceil(ms / 60_000);
+  const hours = Math.floor(minutes / 60);
+  return `大約 ${hours > 0 ? `${hours} 小時 ` : ''}${minutes % 60} 分鐘後重置`;
+};
 
 /**
  * 額度用完之後該怎麼做。額度是整個 Google 專案共用（換同一專案的另一組 API Key 沒用），
@@ -48,7 +67,7 @@ export const isDailyQuotaError = (error: unknown): boolean =>
  */
 export const quotaAdvice = (error: unknown, resumeLabel: '繼續轉錄' | '開始轉錄' = '繼續轉錄'): string =>
   isDailyQuotaError(error)
-    ? `今天的額度已用完，每日額度在太平洋時間午夜（約台灣時間下午 3 到 4 點）重置。可以等重置後按「${resumeLabel}」，或改選其他轉錄模型、改用付費方案的 API Key。`
+    ? `今天的額度已用完，${dailyReset(error)}。可以等重置後按「${resumeLabel}」，或改選其他轉錄模型、改用付費方案的 API Key。`
     : `請等一兩分鐘後按「${resumeLabel}」。如果一直這樣，可能是今天的額度用完了：可以改選其他轉錄模型、改用付費方案的 API Key，或等每日額度重置（太平洋時間午夜，約台灣時間下午 3 到 4 點）。`;
 
 /** 模型不存在或已停用（例如預覽版模型下架） */

@@ -67,7 +67,8 @@ describe('transcribeChunk', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const result = transcribeChunk(audio, 'key', 0, 0, { maxRetries: 1, retryDelay: 1 });
     while (generateContent.mock.calls.length === 0) await new Promise(resolve => setImmediate(resolve));
-    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS + 10);
+    // 逾時當成忙碌，等 5 秒後重試
+    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS + 6000);
     expect((await result)[0].text).toBe('第二次成功');
     expect(signals[0].aborted).toBe(true);
   });
@@ -235,6 +236,7 @@ describe('講者名單', () => {
     expect(prompt).toContain('不要照誰先開口來分配名字');
     expect(prompt).toContain(`填「${OTHER_SPEAKER}」`);
     expect(prompt).not.toContain('講者 1, 講者 2');
+    expect(prompt).toContain('不要猜測、補充或編造');
   });
 
   it('整理名單：去掉空白、沒有名字的列與重複的名字', () => {
@@ -309,7 +311,7 @@ describe('被擋下的段落改用另一個模型', () => {
     expect(generateContent.mock.calls.map(c => c[0].model)).toEqual(['gemini-3.8-flash', 'gemini-3.6-flash']);
     // 換的模型用自己的思考設定（3.6 可以用 minimal）
     expect(generateContent.mock.calls[1][0].config.thinkingConfig).toEqual({ thinkingLevel: 'MINIMAL' });
-    expect(requestLog.at(-1)).toMatchObject({ ok: true, model: 'gemini-3.6-flash', blockedModel: 'gemini-3.8-flash' });
+    expect(requestLog.at(-1)).toMatchObject({ ok: true, model: 'gemini-3.6-flash', switchedFrom: { model: 'gemini-3.8-flash', reason: 'blocked' } });
     // 只有這一段改用，選的模型不變
     expect(getActiveModel()).toBe('gemini-3.8-flash');
   });
@@ -344,4 +346,48 @@ describe('SDK 設定', () => {
     await transcribeChunk(audio, 'key', 0, 0);
     expect(clientOptions.at(-1)).toEqual({ apiKey: 'key', apiVersion: 'v1beta' });
   });
+});
+
+describe('模型忙碌（503）', () => {
+  const busy = () => new Error('{"error":{"code":503,"message":"This model is currently experiencing high demand.","status":"UNAVAILABLE"}}');
+  const ok = reply([{ speaker: 'A', timestamp: '00:01', text: '好' }]);
+  const usedModels = () => generateContent.mock.calls.map(c => c[0].model);
+  const drain = async (work: Promise<unknown>, ms: number) => {
+    work.catch(() => {});
+    for (let i = 0; i < ms / 1000; i++) { await vi.advanceTimersByTimeAsync(1000); await new Promise(resolve => setImmediate(resolve)); }
+  };
+
+  it('第一次先等 5 秒；第二次還是忙就請別的模型轉，選的模型不變', async () => {
+    generateContent.mockImplementation(({ model }) => model === 'gemini-3-flash-preview' ? Promise.resolve(ok) : Promise.reject(busy()));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const waits: unknown[] = [];
+    const work = transcribeChunk(audio, 'key', 0, 0, { maxRetries: 3, onWait: r => waits.push(r) });
+    await drain(work, 3000);
+    expect(generateContent).toHaveBeenCalledTimes(1);
+    expect(waits).toEqual(['busy']);
+    await drain(work, 4000);
+    expect((await work).map(s => s.text)).toEqual(['好']);
+    expect(usedModels()).toEqual(['gemini-3.6-flash', 'gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-3-flash-preview']);
+    expect(requestLog.at(-1)).toMatchObject({ ok: true, model: 'gemini-3-flash-preview', switchedFrom: { model: 'gemini-3.6-flash', reason: 'busy' } });
+    expect(getActiveModel()).toBe('gemini-3.6-flash');
+    expect(waits).toEqual(['busy', null]);
+  });
+
+  it('429 依 Google 建議的秒數等待', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    generateContent.mockRejectedValueOnce(new Error('{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","details":[{"retryDelay":"20s"}]}}')).mockResolvedValueOnce(ok);
+    const work = transcribeChunk(audio, 'key', 0, 0, { maxRetries: 1 });
+    await drain(work, 18000);
+    expect(generateContent).toHaveBeenCalledTimes(1);
+    await drain(work, 8000);
+    expect(generateContent).toHaveBeenCalledTimes(2);
+    await work;
+  });
+});
+
+it('驗證 API Key 只送一次請求，不會把所有模型一頁一頁列完', async () => {
+  let pages = 0;
+  listModels.mockImplementation(async () => { pages++; return { async *[Symbol.asyncIterator]() { for (let i = 0; i < 77; i++) { pages++; yield { name: `m${i}` }; } } }; });
+  expect(await validateApiKey('key')).toBe('valid');
+  expect(pages).toBe(1);
 });

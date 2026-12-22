@@ -61,3 +61,26 @@ test('呼叫 Gemini 用 v1beta，API Key 放在標頭、不出現在網址裡', 
     expect(call.keyInHeader).toBe(true);
   }
 });
+
+test('選的模型忙碌（503）：說明正在等候，再改用別的模型，整份照常完成', async ({ page, openApp, gemini }) => {
+  gemini.busy = ['gemini-3.6-flash', 'gemini-3.8-flash'];
+  await openApp();
+  await page.setInputFiles('input[type=file]', (await import('./helpers')).meetingWav());
+  await page.getByRole('button', { name: '開始轉錄' }).click();
+  await expect(page.getByText('Gemini 目前很忙，等一下會自動重試…')).toBeVisible();
+  await expect(page.getByText('完成！', { exact: true })).toBeVisible({ timeout: 90_000 });
+  await expect(page.locator('textarea')).toHaveCount(3);
+  await page.getByText('詳細資訊').click();
+  await expect(page.getByText(/有 3 段遇到 gemini-3\.6-flash 忙碌，自動改用 gemini-3-flash-preview 轉錄（第 1、2、3 段）/)).toBeVisible();
+});
+
+test('儲存 API Key 只送一次請求確認，不把所有模型列完', async ({ page, openApp, gemini }) => {
+  gemini.available = Array.from({ length: 77 }, (_, i) => `gemini-3-flash-${i}`);
+  await openApp({ apiKey: null });
+  await page.getByRole('button', { name: '設定 API Key' }).click();
+  await page.getByLabel('API Key', { exact: true }).fill('test-key-5678');
+  await page.getByRole('button', { name: '儲存' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.waitForTimeout(500);
+  expect(gemini.calls).toHaveLength(1);
+});

@@ -1,7 +1,7 @@
 import { useState, useRef, useMemo, useCallback, useEffect } from 'react';
 import { decodeAudio, getChunkCount, pcmChunkToWav, chunkWindow, formatTime, TRANSCRIBE_SAMPLE_RATE } from '../utils/audioUtils';
 import { keepOwnedSegments, removeBoundaryDuplicates } from '../utils/chunkBoundary';
-import { transcribeChunk, getPreferredModel, getActiveModel, requestLog, cleanSpeakerHints } from '../services/geminiService';
+import { transcribeChunk, getPreferredModel, getActiveModel, requestLog, RequestLogEntry, cleanSpeakerHints } from '../services/geminiService';
 import { AppStatus, TranscriptSegment, ProcessingStats, SpeakerHint } from '../types';
 import { SpeakerChange, swapSpeakersInChunk, applySpeakerChanges, revertSpeakerChanges } from '../utils/speakerSwap';
 import { saveProgress, loadProgress, clearProgress, updateProgressTranscripts, claimProgress } from '../utils/progressStorage';
@@ -28,6 +28,18 @@ let nextSegmentId = 0;
 const withId = (segment: TranscriptSegment): TranscriptSegment =>
   segment.id ? segment : { ...segment, id: `seg-${segmentIdPrefix}-${nextSegmentId++}` };
 
+/** 哪幾段換了模型：依原本的模型、原因、改用的模型分組，各寫一行 */
+const switchNotes = (entries: RequestLogEntry[]): string[] => {
+  const groups = new Map<string, number[]>();
+  for (const { switchedFrom, model, chunk } of entries) {
+    if (!switchedFrom) continue;
+    const why = switchedFrom.reason === 'blocked' ? `段被 ${switchedFrom.model} 擋下` : `段遇到 ${switchedFrom.model} 忙碌`;
+    const key = `${why}，自動改用 ${model} 轉錄`;
+    groups.set(key, [...(groups.get(key) ?? []), chunk]);
+  }
+  return [...groups].map(([text, chunks]) => `有 ${chunks.length} ${text}（第 ${chunks.sort((a, b) => a - b).join('、')} 段）`);
+};
+
 // 轉錄結束後的摘要；詳細數據用來判斷時間花在解碼、等待 API，還是重試
 const buildPerfReport = (totalMs: number, decodeMs: number, minConcurrency: number, chunkCount: number): PerfReport => {
   const ok = requestLog.filter(r => r.ok);
@@ -46,14 +58,12 @@ const buildPerfReport = (totalMs: number, decodeMs: number, minConcurrency: numb
     `API 請求 ${requestLog.length} 次：成功 ${ok.length}、失敗 ${failed.length}（其中請求次數過多 ${rateLimited.length} 次）`,
     times.length ? `單段請求耗時：平均 ${secs(avg)} 秒，最短 ${secs(Math.min(...times))} 秒，最長 ${secs(Math.max(...times))} 秒` : '',
     ok.length ? `每段 ${CHUNK_DURATION / 60} 分鐘、上傳約 ${ok[0].uploadMB} MB` : '',
-    ok.some(r => r.blockedModel)
-      ? `有 ${ok.filter(r => r.blockedModel).length} 段被 ${ok.find(r => r.blockedModel)!.blockedModel} 擋下，自動改用 ${ok.find(r => r.blockedModel)!.model} 轉錄（第 ${ok.filter(r => r.blockedModel).map(r => r.chunk).join('、')} 段）`
-      : '',
+    ...switchNotes(ok),
     ok.some(r => r.outputTokens !== undefined)
       ? `每段平均輸出 ${Math.round(ok.reduce((a, r) => a + (r.outputTokens || 0), 0) / ok.length)} tokens、思考 ${Math.round(ok.reduce((a, r) => a + (r.thinkingTokens || 0), 0) / ok.length)} tokens`
       : '',
     minConcurrency < MAX_CONCURRENCY
-      ? `同時數：從 ${MAX_CONCURRENCY} 自動降到 ${minConcurrency}（遇到請求次數限制）`
+      ? `同時數：從 ${MAX_CONCURRENCY} 自動降到 ${minConcurrency}（遇到請求次數限制或 Gemini 忙碌）`
       : `同時數：${MAX_CONCURRENCY}`,
     failed.length ? `第一個失敗原因：${failed[0].error}` : '',
   ].filter(Boolean).join('\n');
@@ -333,13 +343,22 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
         return `預估還要${seconds < 60 ? '不到 1 分鐘' : `約 ${Math.round(seconds / 60)} 分鐘`}`;
       };
 
+      // 正在等候重試的段落與原因；等待可能長達一分鐘，不說明會以為當掉
+      const waiting = new Map<number, 'busy' | 'quota' | 'other'>();
+      const waitNote = () => {
+        const reasons = [...waiting.values()];
+        if (reasons.includes('quota')) return '已達到 Gemini 每分鐘的次數上限，等一下會自動繼續…';
+        if (reasons.includes('busy')) return 'Gemini 目前很忙，等一下會自動重試…';
+        return undefined;
+      };
+
       const updateStats = () => {
         if (signal.aborted) return;
         setStats({
           totalChunks,
           processedChunks: completed.size + failed.size,
           currentAction: `轉錄中：已完成 ${completed.size} / ${totalChunks} 段（同時處理 ${inFlight} 段）`,
-          note: remainingNote(),
+          note: waitNote() ?? remainingNote(),
         });
       };
 
@@ -407,7 +426,14 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
             // 前後各多帶 CHUNK_OVERLAP 秒；模型標的時間從送出的音訊開頭算起
             const range = chunkWindow(pcm.length / TRANSCRIBE_SAMPLE_RATE, i, CHUNK_DURATION, CHUNK_OVERLAP);
             const chunkBlob = pcmChunkToWav(pcm, i, CHUNK_DURATION, CHUNK_OVERLAP);
-            const newSegments = await transcribeChunk(chunkBlob, apiKey, i, range.audioStart, { maxRetries: 3, onRateLimited, signal, speakers: hints, ownStart: range.ownStart });
+            const newSegments = await transcribeChunk(chunkBlob, apiKey, i, range.audioStart, {
+              maxRetries: 3, onRateLimited, signal, speakers: hints, ownStart: range.ownStart,
+              onWait: reason => {
+                if (reason) waiting.set(i, reason);
+                else waiting.delete(i);
+                updateStats();
+              },
+            });
             // 已停止：結果不寫入，這段之後續傳會再送
             if (signal.aborted) return;
             onChunkSucceeded();
@@ -465,7 +491,7 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
       const decodeRate = decodeMs / 1000 / (pcm.length / TRANSCRIBE_SAMPLE_RATE);
       const okByModel = new Map<string, number[]>();
       for (const r of requestLog) {
-        if (!r.ok || !r.model || r.blockedModel) continue;
+        if (!r.ok || !r.model || r.switchedFrom) continue;
         okByModel.set(r.model, [...(okByModel.get(r.model) ?? []), r.ms]);
       }
       for (const [usedModel, times] of okByModel) {

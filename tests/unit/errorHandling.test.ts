@@ -101,6 +101,12 @@ describe('額度用完的說明', () => {
     expect(quotaAdvice(daily)).toContain('太平洋時間午夜');
   });
 
+  it('每日額度：Google 有附時間時，直接說還要多久', () => {
+    const at = (s: number) => quotaAdvice(new Error(daily.message.replace('"details":[', `"details":[{"retryDelay":"${s}s"},`)));
+    expect(at(2492)).toContain('大約 42 分鐘後重置');
+    expect(at(18_060)).toContain('大約 5 小時 1 分鐘後重置');
+  });
+
   it('每分鐘額度：照舊重試；說明先等一下、一直這樣再看其他辦法', () => {
     expect(isDailyQuotaError(perMinute)).toBe(false);
     expect(parseGeminiError(perMinute).retryable).toBe(true);

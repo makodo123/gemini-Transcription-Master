@@ -68,6 +68,8 @@ export type GeminiReply =
   | 'hang'; // 不回應（模擬進行中，停止時會被取消）
 
 export const serverError = { error: { code: 500, message: 'Internal error encountered.', status: 'INTERNAL' } };
+/** 真的 Gemini 忙碌時的回應 */
+export const overloaded = { error: { code: 503, message: 'This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.', status: 'UNAVAILABLE' } };
 export const invalidKey = { error: { code: 400, message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT' } };
 export const quotaExceeded = { error: { code: 429, message: 'You exceeded your current quota', status: 'RESOURCE_EXHAUSTED' } };
 
@@ -87,6 +89,8 @@ export class GeminiMock {
   listError: { error: { code: number; message: string; status: string } } | null = null;
   /** 這些模型會回 404（模擬已停用） */
   retired: string[] = [];
+  /** 這些模型目前忙碌（503） */
+  busy: string[] = [];
   /** 這些模型會把音訊擋下（沒有內容，blockReason=OTHER） */
   blocked: string[] = [];
   /** 每段送出的音訊長度（秒） */
@@ -129,10 +133,13 @@ export const test = base.extend<{ gemini: GeminiMock; dialogs: Dialogs; openApp:
       if (url.includes('generativelanguage.googleapis.com') && route.request().method() === 'GET') {
         // 列出模型：驗證 API Key、模型停用時找替代模型
         if (mock.listError) return route.fulfill({ status: mock.listError.error.code, contentType: 'application/json', body: JSON.stringify(mock.listError) });
+        // 和真的 API 一樣依 pageSize 分頁
+        const query = new URL(url).searchParams;
+        const size = Number(query.get('pageSize') ?? 50), start = Number(query.get('pageToken') ?? 0);
         return route.fulfill({
           contentType: 'application/json',
           // 真正的 REST API 回傳 supportedGenerationMethods，SDK 會轉成 supportedActions
-          body: JSON.stringify({ models: mock.available.map(name => ({ name: `models/${name}`, supportedGenerationMethods: ['generateContent'] })) }),
+          body: JSON.stringify({ ...(start + size < mock.available.length && { nextPageToken: String(start + size) }), models: mock.available.slice(start, start + size).map(name => ({ name: `models/${name}`, supportedGenerationMethods: ['generateContent'] })) }),
         });
       }
       if (url.includes('generativelanguage.googleapis.com')) {
@@ -141,6 +148,9 @@ export const test = base.extend<{ gemini: GeminiMock; dialogs: Dialogs; openApp:
         if (mock.retired.includes(model)) {
           const error = { error: { code: 404, message: `models/${model} is not found for API version v1beta, or is not supported for generateContent.`, status: 'NOT_FOUND' } };
           return route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify(error) });
+        }
+        if (mock.busy.includes(model)) {
+          return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify(overloaded) });
         }
         if (mock.blocked.includes(model)) {
           return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ promptFeedback: { blockReason: 'OTHER' } }) });
