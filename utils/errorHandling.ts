@@ -158,6 +158,15 @@ export const parseGeminiError = (error: any): AppError => {
  * 解析音訊解碼錯誤
  */
 export const parseAudioError = (error: any): AppError => {
+  // 選檔後檔案被移動、改名、修改（例如雲端硬碟還在同步），瀏覽器會拒絕讀取；格式沒有問題
+  if (error?.name === 'NotReadableError' || error?.name === 'NotFoundError') {
+    return new AppError(
+      ErrorType.AUDIO_DECODE_ERROR,
+      error.message,
+      '讀不到這個檔案，選擇之後它可能被移動、修改，或還在同步。請重新選擇一次檔案',
+      false
+    );
+  }
   return new AppError(
     ErrorType.AUDIO_DECODE_ERROR,
     error?.message || error?.toString() || '',

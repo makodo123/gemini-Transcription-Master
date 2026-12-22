@@ -284,3 +284,17 @@ test('只有檔頭、沒有聲音的 WAV：說明無法讀取，不送空的音�
   await expect(page.getByText('無法讀取音檔', { exact: true })).toBeVisible();
   expect(gemini.requests).toEqual([]);
 });
+
+test('選檔後檔案被換掉（例如雲端硬碟同步）：請使用者重新選擇，重選後可以轉錄', async ({ page, openApp }) => {
+  const file = path.join(os.tmpdir(), 'gtm-e2e', `replaced-${process.pid}.wav`);
+  fs.copyFileSync(meetingWav(), file);
+  await openApp();
+  await page.setInputFiles('input[type=file]', file);
+  await expect(page.getByText(/長度 11:00/)).toBeVisible();
+  fs.copyFileSync(meetingWav(), `${file}.new`);
+  fs.renameSync(`${file}.new`, file);
+  await startButton(page).click();
+  await expect(page.getByText(/讀不到這個檔案.*請重新選擇一次檔案/)).toBeVisible();
+  await transcribe(page, file);
+  fs.unlinkSync(file);
+});

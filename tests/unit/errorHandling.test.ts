@@ -146,3 +146,10 @@ describe('權限、地區與付費限制', () => {
     expect(parseGeminiError(new Error('something odd')).retryable).toBe(true);
   });
 });
+
+it.each(['NotReadableError', 'NotFoundError'])('選檔後檔案變了（%s）：請使用者重新選擇，不說格式不支援', name => {
+  const e = parseAudioError(new DOMException('The requested file could not be read', name));
+  expect(e.type).toBe(ErrorType.AUDIO_DECODE_ERROR);
+  expect(e.userMessage).toContain('請重新選擇一次檔案');
+  expect(e.userMessage).not.toContain('格式');
+});

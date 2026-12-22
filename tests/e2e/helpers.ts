@@ -27,10 +27,17 @@ export const meetingWav = (seconds = 660): string => {
   buf.write('data', 36); buf.writeUInt32LE(n * 2, 40);
   for (let i = 0; i < n; i++) buf.writeInt16LE(Math.round((Math.floor(i / rate / CHUNK_SECONDS) + 1) * 0.1 * 32767), 44 + i * 2);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  // 多個 worker 同時產生時，先寫暫存檔再改名，避免讀到寫一半的檔案
+  // 多個 worker 會同時產生：先寫暫存檔再放到定位，避免讀到寫一半的檔案。
+  // 用 link（已存在就失敗）而不是 rename：rename 會換掉別的 worker 已經選進瀏覽器的檔案，
+  // 瀏覽器發現檔案變了就拒絕讀取（NotReadableError），測試便隨機失敗
   const tmp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, buf);
-  fs.renameSync(tmp, file);
+  try {
+    fs.linkSync(tmp, file);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+  }
+  fs.unlinkSync(tmp);
   return file;
 };
 
