@@ -4,7 +4,10 @@ on:
   push:
     # gh-pages 只放建置後的網站，沒有原始碼可測
     branches-ignore: [gh-pages]
+    # 只改說明文件時不用測；同時改到程式就照常執行
+    paths-ignore: ['**.md']
   pull_request:
+    paths-ignore: ['**.md']
 
 # 只需要讀取原始碼；第三方 Action 固定在特定 commit，避免標籤被改指向惡意版本
 permissions:
