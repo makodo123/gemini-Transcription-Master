@@ -253,6 +253,11 @@ describe('講者名單', () => {
     await transcribeChunk(audio, 'key', 0, 0, { speakers: [{ name: '面試官', role: '提問的人' }] });
     const parts = generateContent.mock.calls[0][0].contents.parts;
     expect(parts[1].text).toContain('- 面試官：提問的人');
+    // 講者只能從名單裡選；沒有名單時不限制
+    const speakerSchema = () => generateContent.mock.calls.at(-1)![0].config.responseSchema.items.properties.speaker;
+    expect(speakerSchema().enum).toEqual(['面試官', OTHER_SPEAKER]);
+    await transcribeChunk(audio, 'key', 0, 0);
+    expect(speakerSchema().enum).toBeUndefined();
   });
 });
 

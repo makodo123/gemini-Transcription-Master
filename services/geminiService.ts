@@ -349,7 +349,11 @@ export const transcribeChunk = async (
           items: {
             type: Type.OBJECT,
             properties: {
-              speaker: { type: Type.STRING },
+              // 有名單時只能從裡面選：不限制的話，偶爾會寫成別的寫法（實測「面試官」出現過簡體「面试官」），
+              // 同一個人就變成兩位講者
+              speaker: options?.speakers?.length
+                ? { type: Type.STRING, enum: [...new Set([...options.speakers.map(h => h.name), OTHER_SPEAKER])] }
+                : { type: Type.STRING },
               timestamp: { type: Type.STRING },
               text: { type: Type.STRING }
             },
