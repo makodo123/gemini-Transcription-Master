@@ -31,6 +31,8 @@ test('一段失敗：重試 4 次後顯示白話訊息，進度保留，「重�
   failChunk1 = false;
   gemini.requests.length = 0;
   await retry.click();
+  // 按下的瞬間「重新轉錄」還在畫面上，要先等重送的請求出去，才不會把舊的完成狀態當成這一輪的
+  await expect.poll(() => gemini.requests.length).toBeGreaterThan(0);
   await expect(restartButton(page)).toBeVisible({ timeout: 60_000 });
   await expect(page.getByRole('button', { name: /重試失敗的/ })).toHaveCount(0);
   expect(gemini.requests).toEqual([1]);
