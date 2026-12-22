@@ -113,3 +113,9 @@ npm run deploy    # 建置後把 dist/ 推到 gh-pages 分支
 ```bash
 git config core.hooksPath .githooks
 ```
+
+## 授權
+
+本專案採用 [MIT 授權](LICENSE)，可以自由使用、修改與散布，只要保留版權與授權聲明。
+
+例外：簡轉繁對照表 `utils/traditionalData.ts` 整理自 [OpenCC](https://github.com/BYVoid/OpenCC)，沿用 [Apache License 2.0](licenses/OpenCC-Apache-2.0.txt)。

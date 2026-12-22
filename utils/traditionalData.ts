@@ -1,5 +1,6 @@
 // 簡轉繁對照表，由 OpenCC 的字詞資料（https://github.com/BYVoid/OpenCC，Apache License 2.0）
-// 挑出常用的部分整理而成，用法見 traditional.ts。兩個字（詞）一組：前半是原字，後半是台灣的寫法。
+// 挑出常用的部分整理而成；這個檔案沿用 Apache License 2.0，全文見 licenses/OpenCC-Apache-2.0.txt。
+// 用法見 traditional.ts。兩個字（詞）一組：前半是原字，後半是台灣的寫法。
 
 /** 台灣文字裡不會出現的簡體字與異體字：看到就能確定要改 */
 export const SIMPLIFIED_CHARS =
