@@ -353,6 +353,12 @@ describe('SDK 設定', () => {
   });
 });
 
+it('Gemini 夾了簡體字：內文與自己取的講者名稱改成繁體，使用者填的名字不動', async () => {
+  generateContent.mockResolvedValue(reply([{ speaker: '面试官', timestamp: '00:01', text: '你有什么問題？' }]));
+  expect(await transcribeChunk(audio, 'key', 0, 0)).toMatchObject([{ speaker: '面試官', text: '你有什麼問題？' }]);
+  expect(await transcribeChunk(audio, 'key', 0, 0, { speakers: [{ name: '面试官', role: '' }] })).toMatchObject([{ speaker: '面试官', text: '你有什麼問題？' }]);
+});
+
 describe('模型忙碌（503）', () => {
   const busy = () => new Error('{"error":{"code":503,"message":"This model is currently experiencing high demand.","status":"UNAVAILABLE"}}');
   const ok = reply([{ speaker: 'A', timestamp: '00:01', text: '好' }]);

@@ -1,6 +1,7 @@
 import { GoogleGenAI, ThinkingConfig, ThinkingLevel, Type } from "@google/genai";
 import { TranscriptSegment, SpeakerHint } from "../types";
 import { blobToBase64, parseTimeStringToSeconds } from "../utils/audioUtils";
+import { toTraditional } from '../utils/traditional';
 import { isRateLimitError, isOverloadedError, suggestedRetryMs, isModelNotFoundError, parseGeminiError, ErrorType } from "../utils/errorHandling";
 
 /**
@@ -153,12 +154,13 @@ interface GeminiResponseItem {
  * 把模型回傳的句子整理成逐字稿段落。沒有文字的略過；時間看不懂的不能丟掉（內容會無聲消失），
  * 放在前一句的時間，前面都沒有就用後一句的，全部都看不懂就放在這段開頭。
  */
-const toSegments = (items: (GeminiResponseItem | null)[], audioStart: number, ownStart: number): TranscriptSegment[] => {
+const toSegments = (items: (GeminiResponseItem | null)[], audioStart: number, ownStart: number, hasSpeakerList: boolean): TranscriptSegment[] => {
   const rows = items.flatMap(item =>
     typeof item?.text === 'string' && item.text.trim()
       ? [{
-          text: item.text,
-          speaker: typeof item.speaker === 'string' ? item.speaker : '',
+          text: toTraditional(item.text),
+          // 有名單時名字是使用者自己填的，照原樣
+          speaker: typeof item.speaker !== 'string' ? '' : hasSpeakerList ? item.speaker : toTraditional(item.speaker),
           timestamp: typeof item.timestamp === 'string' ? item.timestamp : '',
         }]
       : []);
@@ -445,7 +447,7 @@ export const transcribeChunk = async (
 
     log.ok = true;
 
-    return toSegments(parsed, startTimeOffset, options?.ownStart ?? startTimeOffset);
+    return toSegments(parsed, startTimeOffset, options?.ownStart ?? startTimeOffset, Boolean(options?.speakers?.length));
 
   } catch (error) {
     console.error(`Error transcribing chunk ${chunkIndex}:`, error);
