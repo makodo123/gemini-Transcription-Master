@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { saveProgress, loadProgress, peekProgress, clearProgress, updateProgressTranscripts } from '../../utils/progressStorage';
+import { saveProgress, loadProgress, listProgress, clearProgress, updateProgressTranscripts, claimProgress } from '../../utils/progressStorage';
 import { saveSpeedHistory, loadSpeedHistory } from '../../utils/speedHistory';
 import { TranscriptSegment } from '../../types';
 
@@ -29,7 +29,7 @@ describe('progressStorage', () => {
     saveProgress('meeting.mp3', 1000, segments, [0], 3);
     vi.setSystemTime(new Date('2026-01-02T00:00:01Z'));
     expect(loadProgress('meeting.mp3', 1000)).toBeNull();
-    expect(localStorage.getItem('transcription_progress')).toBeNull();
+    expect(localStorage.length).toBe(0);
   });
 
   it('舊版只記錄「前 N 段已完成」的進度會轉成段落編號', () => {
@@ -39,18 +39,18 @@ describe('progressStorage', () => {
     expect(loadProgress('old.mp3', 5)?.completedChunks).toEqual([0, 1]);
   });
 
-  it('peekProgress 不必指定檔案就能看到未完成的進度', () => {
-    expect(peekProgress()).toBeNull();
+  it('listProgress 不必指定檔案就能看到未完成的進度', () => {
+    expect(listProgress()).toEqual([]);
     saveProgress('meeting.mp3', 1000, segments, [0], 3);
-    expect(peekProgress()).toMatchObject({ fileName: 'meeting.mp3', fileSize: 1000, processedChunks: 1, totalChunks: 3 });
-    clearProgress();
-    expect(peekProgress()).toBeNull();
+    expect(listProgress()[0]).toMatchObject({ fileName: 'meeting.mp3', fileSize: 1000, processedChunks: 1, totalChunks: 3 });
+    clearProgress('meeting.mp3', 1000);
+    expect(listProgress()).toEqual([]);
   });
 
   it('壞掉的資料不會讓頁面出錯', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     localStorage.setItem('transcription_progress', '{not json');
-    expect(peekProgress()).toBeNull();
+    expect(listProgress()).toEqual([]);
     expect(loadProgress('x', 1)).toBeNull();
   });
 });
@@ -89,7 +89,8 @@ describe('progressStorage 講者名單與壞掉的資料', () => {
   it('保存這份逐字稿用的講者名單；舊版進度沒有名單時當作空的', () => {
     saveProgress('a.mp3', 1, segments, [0], 3, [{ name: '面試官', role: '提問的人' }]);
     expect(loadProgress('a.mp3', 1)!.speakers).toEqual([{ name: '面試官', role: '提問的人' }]);
-    const old = JSON.parse(localStorage.getItem('transcription_progress')!);
+    const old = JSON.parse(localStorage.getItem('transcription_progress:1:a.mp3')!);
+    localStorage.clear();
     delete old.speakers;
     localStorage.setItem('transcription_progress', JSON.stringify(old));
     expect(loadProgress('a.mp3', 1)!.speakers).toEqual([]);
@@ -102,12 +103,12 @@ describe('progressStorage 講者名單與壞掉的資料', () => {
   ])('%s：當作沒有進度', (_, value) => {
     localStorage.setItem('transcription_progress', JSON.stringify(value));
     expect(loadProgress('a.mp3', 1)).toBeNull();
-    expect(peekProgress()).toBeNull();
+    expect(listProgress()).toEqual([]);
   });
 });
 
 describe('progressStorage 修改同步與寫入失敗', () => {
-  afterEach(() => { vi.restoreAllMocks(); clearProgress(); });
+  afterEach(() => { vi.restoreAllMocks(); clearProgress('a.mp3', 1); });
 
   it('只更新逐字稿，已完成的段落與講者名單不變；別的檔案或沒有進度時不做事', () => {
     saveProgress('a.mp3', 1, segments, [0, 2], 5, [{ name: '王', role: '' }]);
@@ -115,9 +116,9 @@ describe('progressStorage 修改同步與寫入失敗', () => {
     expect(loadProgress('a.mp3', 1)).toMatchObject({ completedChunks: [0, 2], totalChunks: 5, speakers: [{ name: '王', role: '' }], transcripts: [{ text: '改過' }] });
     updateProgressTranscripts('b.mp3', 1, []);
     expect(loadProgress('a.mp3', 1)!.transcripts).toHaveLength(1);
-    clearProgress();
+    clearProgress('a.mp3', 1);
     updateProgressTranscripts('a.mp3', 1, segments);
-    expect(peekProgress()).toBeNull();
+    expect(listProgress()).toEqual([]);
   });
 
   it('localStorage 寫不進去時留在記憶體，這次打開期間仍可續傳', () => {
@@ -125,7 +126,47 @@ describe('progressStorage 修改同步與寫入失敗', () => {
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('full', 'QuotaExceededError'); });
     saveProgress('a.mp3', 1, segments, [0], 3);
     expect(loadProgress('a.mp3', 1)!.completedChunks).toEqual([0]);
-    clearProgress();
+    clearProgress('a.mp3', 1);
     expect(loadProgress('a.mp3', 1)).toBeNull();
+  });
+});
+
+describe('progressStorage 每個檔案各存一份', () => {
+  it('兩個檔案的進度互不影響，清除也只清自己的', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+    saveProgress('a.mp3', 1, segments, [0], 3);
+    vi.setSystemTime(new Date('2026-01-01T00:01:00Z'));
+    saveProgress('b.mp3', 2, segments, [0, 1], 5);
+    expect(listProgress().map(p => [p.fileName, p.processedChunks])).toEqual([['b.mp3', 2], ['a.mp3', 1]]); // 最近的在前
+    clearProgress('b.mp3', 2);
+    expect(loadProgress('a.mp3', 1)!.completedChunks).toEqual([0]);
+    expect(listProgress()).toHaveLength(1);
+  });
+
+  it('壞掉的一份清掉，其他份不受影響', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    saveProgress('a.mp3', 1, segments, [0], 3);
+    localStorage.setItem('transcription_progress:9:bad.mp3', '{oops');
+    expect(listProgress().map(p => p.fileName)).toEqual(['a.mp3']);
+    expect(localStorage.getItem('transcription_progress:9:bad.mp3')).toBeNull();
+  });
+
+  it('舊版的進度搬到新的位置後仍能續傳', () => {
+    localStorage.setItem('transcription_progress', JSON.stringify({ fileName: 'old.mp3', fileSize: 5, transcripts: segments, completedChunks: [1], processedChunks: 1, totalChunks: 4, timestamp: Date.now() }));
+    expect(listProgress()).toMatchObject([{ fileName: 'old.mp3' }]);
+    expect(localStorage.getItem('transcription_progress')).toBeNull();
+    expect(loadProgress('old.mp3', 5)!.completedChunks).toEqual([1]);
+  });
+
+  it('別的分頁接手後，這個分頁的舊內容不會蓋掉它的進度；續傳時重新取得', () => {
+    saveProgress('a.mp3', 1, segments, [0], 3);
+    const key = 'transcription_progress:1:a.mp3';
+    localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)!), owner: 'other-tab', completedChunks: [0, 1], transcripts: [{ ...segments[0], text: '另一個分頁的' }] }));
+    updateProgressTranscripts('a.mp3', 1, [{ ...segments[0], text: '這個分頁的舊內容' }]);
+    expect(loadProgress('a.mp3', 1)!.transcripts[0].text).toBe('另一個分頁的');
+    claimProgress('a.mp3', 1);
+    updateProgressTranscripts('a.mp3', 1, [{ ...segments[0], text: '接手後的修改' }]);
+    expect(loadProgress('a.mp3', 1)).toMatchObject({ completedChunks: [0, 1], transcripts: [{ text: '接手後的修改' }] });
   });
 });

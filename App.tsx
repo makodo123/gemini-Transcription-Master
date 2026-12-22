@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useMemo } from 'react';
+import { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { getChunkCountForDuration, getAudioDuration, generateSrtContent, isMediaFile } from './utils/audioUtils';
 import { AppStatus, TranscriptSegment, SpeakerHint } from './types';
 import ApiKeyModal from './components/ApiKeyModal';
@@ -8,7 +8,8 @@ import StatusCard from './components/StatusCard';
 import TranscriptPanel from './components/TranscriptPanel';
 import { useTranscription } from './hooks/useTranscription';
 import { resetModelSelection, setPreferredModel, validateApiKey } from './services/geminiService';
-import { clearProgress, peekProgress } from './utils/progressStorage';
+import { clearProgress, listProgress, ProgressSummary, PROGRESS_KEY_PREFIX } from './utils/progressStorage';
+import { findRunning } from './utils/runLock';
 import { loadSpeedHistory } from './utils/speedHistory';
 import { toPlainText, baseFileName, downloadText } from './utils/transcriptExport';
 import { saveLastTranscript, loadLastTranscript, clearLastTranscript } from './utils/transcriptStore';
@@ -31,7 +32,9 @@ function App() {
   const [exportedTranscripts, setExportedTranscripts] = useState<TranscriptSegment[] | null>(null);
   const [copyNotice, setCopyNotice] = useState<string | null>(null);
   // 上次未完成的轉錄（重新打開頁面時提醒使用者）
-  const [pendingProgress, setPendingProgress] = useState(() => peekProgress());
+  const [pending, setPending] = useState(listProgress);
+  // 其中沒有在任何分頁轉錄的；還沒查好之前是空的，避免閃一下又消失
+  const [idlePending, setIdlePending] = useState<ProgressSummary[]>([]);
   // 自動保存的上一份逐字稿（重新打開頁面時可以找回）
   const [savedTranscript, setSavedTranscript] = useState(() => loadLastTranscript());
   // 目前逐字稿屬於哪個檔案：選了檔就是那個檔；找回的逐字稿在選檔前沿用保存時的資訊
@@ -70,7 +73,11 @@ function App() {
   const hasUnexported = transcripts.length > 0 && transcripts !== exportedTranscripts;
   // 逐字稿全部刪掉時還要能按「復原」，面板不能跟著消失
   const showTranscriptPanel = transcripts.length > 0 || !!transcription.lastUndo;
-  const pendingMatchesFile = !!(pendingProgress && file && pendingProgress.fileName === file.name && pendingProgress.fileSize === file.size);
+  const sameFile = (a: { fileName: string; fileSize: number } | null, b: { fileName: string; fileSize: number } | null) =>
+    !!a && !!b && a.fileName === b.fileName && a.fileSize === b.fileSize;
+  const currentFile = file && { fileName: file.name, fileSize: file.size };
+  const pendingForFile = pending.find(p => sameFile(p, currentFile)) ?? null;
+  const pendingOthers = idlePending.filter(p => !sameFile(p, currentFile));
 
   const handleSaveKey = (key: string) => {
     // 換了 API Key，可用的模型可能不同，重新從預設模型開始
@@ -95,15 +102,36 @@ function App() {
     };
   }, []);
 
-  // 狀態變化後（轉錄完成會清除進度、停止會留下進度）重新讀取
-  useEffect(() => {
-    if (!isBusy) setPendingProgress(peekProgress());
-  }, [isBusy, status]);
+  const refreshPending = useCallback(async () => {
+    const all = listProgress();
+    setPending(all);
+    const running = await findRunning(all);
+    setIdlePending(all.filter(p => !running.includes(p)));
+  }, []);
 
-  const discardPendingProgress = () => {
-    if (!window.confirm('確定要捨棄上次未完成的轉錄嗎？已完成的段落也會一起刪除。')) return;
-    clearProgress();
-    setPendingProgress(null);
+  // 狀態變化後（轉錄完成會清除進度、停止會留下進度）重新讀取；別的分頁有變動、或切回這個分頁時也是
+  useEffect(() => {
+    if (isBusy) return;
+    refreshPending();
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === null || e.key.startsWith(PROGRESS_KEY_PREFIX)) refreshPending();
+    };
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('focus', refreshPending);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('focus', refreshPending);
+    };
+  }, [isBusy, status, refreshPending]);
+
+  const discardPending = async (target: ProgressSummary) => {
+    // 提醒顯示之後，別的分頁可能已經接著轉了
+    if ((await findRunning([target])).length > 0) {
+      window.alert('這個檔案正在另一個分頁轉錄，不能捨棄它的進度。');
+    } else if (window.confirm(`確定要捨棄「${target.fileName}」未完成的轉錄嗎？已完成的段落也會一起刪除。`)) {
+      clearProgress(target.fileName, target.fileSize);
+    }
+    refreshPending();
   };
 
   // 轉錄中、或有還沒下載的逐字稿時，關閉或重新整理頁面前先提醒
@@ -118,7 +146,7 @@ function App() {
   }, [isBusy, hasUnexported]);
 
   // 逐字稿有變動就自動保存（停一秒再存，打字時不會一直寫入）
-  const transcriptOwner = file ? { fileName: file.name, fileSize: file.size } : restoredFrom;
+  const transcriptOwner = currentFile ?? restoredFrom;
   useEffect(() => {
     if (transcripts.length === 0 || !transcriptOwner) return;
     const timer = setTimeout(() => saveLastTranscript(transcriptOwner.fileName, transcriptOwner.fileSize, transcripts), 1000);
@@ -200,17 +228,13 @@ function App() {
     // status 變化時重算：轉錄完成後速度紀錄會更新；換模型時也要重算（各模型速度不同）
   }, [fileDuration, status, model]);
 
-  // 開始按鈕：已有逐字稿（轉錄完成或找回的）是「重新轉錄」，有這個檔案的未完成進度是「繼續轉錄」
-  const startLabel = status === AppStatus.COMPLETED || (status === AppStatus.IDLE && transcripts.length > 0)
+  // 開始按鈕：有這個檔案的未完成進度是「繼續轉錄」；已有逐字稿但沒有進度可接（轉錄完成、找回的、
+  // 或別的分頁已經接手轉完）是「重新轉錄」，會先確認才清掉
+  const startLabel = status === AppStatus.COMPLETED || (transcripts.length > 0 && (status === AppStatus.IDLE || !pendingForFile))
     ? '重新轉錄'
-    : pendingMatchesFile ? '繼續轉錄' : '開始轉錄';
+    : pendingForFile ? '繼續轉錄' : '開始轉錄';
 
   const handleStart = () => {
-    // 進度只保存一份：開始轉錄這個檔案，另一個檔案未完成的進度就會被取代
-    if (pendingProgress && !pendingMatchesFile && !window.confirm(
-      `開始轉錄這個檔案，會捨棄「${pendingProgress.fileName}」未完成的轉錄（已完成 ${pendingProgress.processedChunks} / ${pendingProgress.totalChunks} 段）。\n\n` +
-      '想保留的話，請先按「取消」，選回那個檔案把它轉完。確定要開始嗎？'
-    )) return;
     setHintsFromBefore(false);
     if (startLabel !== '重新轉錄') {
       transcription.start('start');
@@ -276,7 +300,7 @@ function App() {
       <main className="w-full max-w-4xl space-y-6">
         {/* 上次自動保存的逐字稿；同一個檔案還有未完成的轉錄時，交給續傳提醒處理 */}
         {savedTranscript && !showTranscriptPanel && !isBusy &&
-          !(pendingProgress && pendingProgress.fileName === savedTranscript.fileName && pendingProgress.fileSize === savedTranscript.fileSize) && (
+          !pending.some(p => sameFile(p, savedTranscript)) && (
           <div className="p-4 rounded-xl bg-indigo-50 border border-indigo-200 text-sm text-indigo-900 flex flex-wrap items-center gap-x-4 gap-y-2">
             <p className="flex-grow">
               找到上次的逐字稿：<span className="font-medium break-all">{savedTranscript.fileName}</span>
@@ -299,8 +323,8 @@ function App() {
             canStart={!!file && !!apiKey}
             startLabel={startLabel}
             failedCount={failedCount}
-            pendingProgress={pendingProgress}
-            pendingMatchesFile={pendingMatchesFile}
+            pendingForFile={pendingForFile}
+            pendingOthers={pendingOthers}
             fileError={fileError}
             speakerHints={speakerHints}
             onSpeakerHintsChange={changeSpeakerHints}
@@ -309,7 +333,7 @@ function App() {
             model={model}
             onModelChange={changeModel}
             onSelectFile={selectFile}
-            onDiscardPending={discardPendingProgress}
+            onDiscardPending={discardPending}
             onStart={handleStart}
             onRetryFailed={() => transcription.start('retryFailed')}
             onStop={transcription.stop}

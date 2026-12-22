@@ -112,7 +112,8 @@ interface OpenOptions {
 export const test = base.extend<{ gemini: GeminiMock; dialogs: Dialogs; openApp: (options?: OpenOptions) => Promise<void> }>({
   gemini: async ({ page }, use) => {
     const mock = new GeminiMock();
-    await page.route('**/*', async route => {
+    // 套用在整個瀏覽器環境，另外開的分頁也用同一個假的 Gemini
+    await page.context().route('**/*', async route => {
       const url = route.request().url();
       if (url.startsWith('http://localhost')) return route.continue();
       if (url.includes('generativelanguage.googleapis.com')) {
@@ -203,5 +204,9 @@ export const transcribe = async (page: Page, file = meetingWav()) => {
 export const transcriptTexts = (page: Page) => page.locator('textarea').evaluateAll(ts => ts.map(t => (t as HTMLTextAreaElement).value));
 export const timeInputs = (page: Page) => page.getByLabel('開始時間');
 export const timeValues = (page: Page) => timeInputs(page).evaluateAll(is => is.map(i => (i as HTMLInputElement).value));
-export const progressInStorage = (page: Page) =>
-  page.evaluate(() => JSON.parse(localStorage.getItem('transcription_progress') ?? 'null'));
+/** 保存的進度（每個檔案一份）；沒指定檔名時取第一份 */
+export const progressInStorage = (page: Page, fileName = '') =>
+  page.evaluate(name => {
+    const key = Object.keys(localStorage).find(k => k.startsWith('transcription_progress:') && k.endsWith(name));
+    return key ? JSON.parse(localStorage.getItem(key)!) : null;
+  }, fileName);

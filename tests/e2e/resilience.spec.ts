@@ -61,17 +61,14 @@ test.describe('停止後的修改', () => {
   });
 });
 
-test('開始轉錄別的檔案前，先確認要不要捨棄另一個檔案未完成的進度', async ({ page, openApp, gemini, dialogs }) => {
+test('轉錄別的檔案，不影響另一個檔案未完成的進度', async ({ page, openApp, dialogs }) => {
+  dialogs.allowLeave = true;
   await openApp({ progress: { fileName: '重要會議.mp3', fileSize: 5, processedChunks: 7, completedChunks: [0, 1, 2, 3, 4, 5, 6], totalChunks: 12, timestamp: Date.now(), transcripts: [{ speaker: 'A', timestamp: '0', startTimeSeconds: 1, text: 'x' }] } });
-  await page.setInputFiles('input[type=file]', meetingWav());
-  dialogs.answer = false;
-  await startButton(page).click();
-  await expect.poll(() => dialogs.last()).toContain('會捨棄「重要會議.mp3」未完成的轉錄（已完成 7 / 12 段）');
-  expect((await progressInStorage(page)).fileName).toBe('重要會議.mp3');
-  expect(gemini.requests).toEqual([]);
-  dialogs.answer = true;
-  await startButton(page).click();
-  await expect(restartButton(page)).toBeVisible({ timeout: 60_000 });
+  await transcribe(page);
+  expect((await progressInStorage(page, '重要會議.mp3')).processedChunks).toBe(7);
+  await page.reload();
+  await expect(page.getByText(/重要會議\.mp3/)).toBeVisible();
+  await expect(page.getByText(/已完成 7 \/ 12 段/)).toBeVisible();
 });
 
 test.describe('模型回傳的內容不完整', () => {

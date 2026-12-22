@@ -4,8 +4,9 @@ import { keepOwnedSegments, removeBoundaryDuplicates } from '../utils/chunkBound
 import { transcribeChunk, getPreferredModel, getActiveModel, requestLog, cleanSpeakerHints } from '../services/geminiService';
 import { AppStatus, TranscriptSegment, ProcessingStats, SpeakerHint } from '../types';
 import { SpeakerChange, swapSpeakersInChunk, applySpeakerChanges, revertSpeakerChanges } from '../utils/speakerSwap';
-import { saveProgress, loadProgress, clearProgress, updateProgressTranscripts } from '../utils/progressStorage';
+import { saveProgress, loadProgress, clearProgress, updateProgressTranscripts, claimProgress } from '../utils/progressStorage';
 import { parseGeminiError, parseAudioError, quotaAdvice, ErrorType, AppError } from '../utils/errorHandling';
+import { acquireRunLock } from '../utils/runLock';
 import { saveSpeedHistory } from '../utils/speedHistory';
 import { CHUNK_DURATION, CHUNK_OVERLAP, MAX_CONCURRENCY } from '../constants';
 
@@ -94,6 +95,10 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
 
   // 每一輪轉錄各用一個 AbortController：停止後馬上重新開始，上一輪還沒結束的工作也不會混進新的一輪
   const abortControllerRef = useRef<AbortController | null>(null);
+  // 正在確認有沒有別的分頁在轉錄同一個檔案
+  const startingRef = useRef(false);
+  const fileRef = useRef(file);
+  fileRef.current = file;
   // 目前這份逐字稿開始轉錄時用的講者名單；重試失敗段落時沿用，名字才不會前後不一
   const transcriptHintsRef = useRef<SpeakerHint[]>([]);
   // 轉錄完成後設為 true，避免延後執行的 state 更新又把進度寫回 localStorage
@@ -204,11 +209,29 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
   // start：開始（有未完成進度時詢問是否續傳）；retryFailed：只重送失敗的段落，沿用畫面上（可能已編輯過）的逐字稿；
   // restart：捨棄目前結果與進度，整個重新轉錄
   const start = async (mode: TranscribeMode = 'start') => {
-    if (!file || !apiKey) return;
+    if (!file || !apiKey || startingRef.current) return;
+    startingRef.current = true;
+    const release = await acquireRunLock(file.name, file.size);
+    startingRef.current = false;
+    if (!release) {
+      window.alert('這個檔案正在另一個分頁轉錄。請到那個分頁查看進度，或先在那邊停止，再回到這裡繼續。');
+      return;
+    }
+    // 等待期間換了檔案，就不轉舊的
+    if (fileRef.current !== file) return release();
+    try {
+      await run(mode, file, release);
+    } finally {
+      release();
+    }
+  };
 
+  const run = async (mode: TranscribeMode, file: File, release: () => void) => {
     const controller = new AbortController();
     abortControllerRef.current = controller;
     const { signal } = controller;
+    // 一按停止就讓出，不等進行中的請求收尾
+    signal.addEventListener('abort', release, { once: true });
     // API Key 無效或配額用盡時整輪暫停，記下原因
     const fatal: { error: AppError | null } = { error: null };
     // 新的轉錄用現在填的講者；續傳、重試沿用這份逐字稿當初的名單（下面決定）
@@ -224,9 +247,9 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
     setUndoStack([]);
 
     const retryChunks = mode === 'retryFailed'
-      ? new Set(transcripts.flatMap(t => t.failedChunk !== undefined ? [t.failedChunk] : []))
+      ? new Set(transcriptsRef.current.flatMap(t => t.failedChunk !== undefined ? [t.failedChunk] : []))
       : null;
-    if (mode === 'restart') clearProgress();
+    if (mode === 'restart') clearProgress(file.name, file.size);
 
     // 剛改的內容可能還沒寫進進度（延遲寫入），續傳前先寫好
     if (mode === 'start' && ownsProgress) updateProgressTranscripts(file.name, file.size, transcriptsRef.current);
@@ -241,6 +264,7 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
       );
 
       if (shouldResume) {
+        claimProgress(file.name, file.size);
         // 失敗片段的佔位段落拿掉，這些片段會重送
         setTranscripts(savedProgress.transcripts.filter(t => t.failedChunk === undefined).map(withId));
         setStats({
@@ -249,7 +273,7 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
           currentAction: '從上次中斷處繼續…'
         });
       } else {
-        clearProgress();
+        clearProgress(file.name, file.size);
         savedProgress = null;
         setTranscripts([]);
       }
@@ -279,7 +303,7 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
       const totalChunks = getChunkCount(pcm, CHUNK_DURATION);
       const resuming = !!savedProgress && savedProgress.totalChunks === totalChunks;
       // 段數對不上（同名同大小、內容卻不同的檔案）：舊進度不能用，從頭開始
-      if (savedProgress && !resuming) clearProgress();
+      if (savedProgress && !resuming) clearProgress(file.name, file.size);
       if (resuming) hints = savedProgress!.speakers ?? [];
       transcriptHintsRef.current = hints;
       const allChunks = Array.from({ length: totalChunks }, (_, i) => i);
@@ -461,12 +485,12 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
           note: '這份錄音可能沒有說話聲、音量太小，或只有音樂與雜音。可以改選其他轉錄模型後按「重新轉錄」再試一次。',
         }));
         progressClosedRef.current = true;
-        clearProgress();
+        clearProgress(file.name, file.size);
       } else {
         setStats(prev => ({ ...prev, currentAction: '完成！' }));
         // 全部完成，清除保存的進度
         progressClosedRef.current = true;
-        clearProgress();
+        clearProgress(file.name, file.size);
       }
 
     } catch (err) {

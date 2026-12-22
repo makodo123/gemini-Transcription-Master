@@ -5,12 +5,7 @@ import SpeakerHintsEditor from './SpeakerHintsEditor';
 import ModelSelect from './ModelSelect';
 import { formatTime, FILE_PICKER_ACCEPT } from '../utils/audioUtils';
 import { CHUNK_DURATION } from '../constants';
-
-interface PendingProgress {
-  fileName: string;
-  processedChunks: number;
-  totalChunks: number;
-}
+import { ProgressSummary } from '../utils/progressStorage';
 
 interface UploadCardProps {
   file: File | null;
@@ -23,8 +18,10 @@ interface UploadCardProps {
   /** 開始按鈕：重新轉錄會清掉目前的逐字稿，用次要樣式 */
   startLabel: '開始轉錄' | '繼續轉錄' | '重新轉錄';
   failedCount: number;
-  pendingProgress: PendingProgress | null;
-  pendingMatchesFile: boolean;
+  /** 目前選的檔案未完成的進度 */
+  pendingForFile: ProgressSummary | null;
+  /** 其他檔案未完成的進度（不含正在別的分頁轉錄的） */
+  pendingOthers: ProgressSummary[];
   /** 選到無法使用的檔案時的說明 */
   fileError: string | null;
   /** 轉錄前填的講者 */
@@ -38,7 +35,7 @@ interface UploadCardProps {
   model: string;
   onModelChange: (model: string) => void;
   onSelectFile: (file: File) => void;
-  onDiscardPending: () => void;
+  onDiscardPending: (target: ProgressSummary) => void;
   onStart: () => void;
   onRetryFailed: () => void;
   onStop: () => void;
@@ -47,7 +44,7 @@ interface UploadCardProps {
 /** 上傳區：未完成進度提醒、選檔（點擊、拖曳、鍵盤）、音檔資訊與開始／停止按鈕 */
 const UploadCard: React.FC<UploadCardProps> = ({
   file, fileDuration, fileEstimate, status, isBusy, canStart, startLabel, failedCount,
-  pendingProgress, pendingMatchesFile, fileError, speakerHints, onSpeakerHintsChange, speakerHintsFromBefore, speakerHintsApplyNextTime, model, onModelChange, onSelectFile, onDiscardPending, onStart, onRetryFailed, onStop,
+  pendingForFile, pendingOthers, fileError, speakerHints, onSpeakerHintsChange, speakerHintsFromBefore, speakerHintsApplyNextTime, model, onModelChange, onSelectFile, onDiscardPending, onStart, onRetryFailed, onStop,
 }) => {
   const [isDragging, setIsDragging] = useState(false);
   // 開始、停止、重試按鈕在同一個位置互相取代：連點兩下時，第二下會按到剛換上的按鈕（例如一開始就停止）。
@@ -82,22 +79,25 @@ const UploadCard: React.FC<UploadCardProps> = ({
          上傳錄音
        </h2>
 
-       {status === AppStatus.IDLE && pendingProgress && (
+       {status === AppStatus.IDLE && (pendingForFile || pendingOthers.length > 0) && (
          <div className="mb-4 p-3 rounded-lg bg-amber-50 border border-amber-200 text-sm text-amber-900 flex items-start gap-2">
            <History className="w-4 h-4 mt-0.5 shrink-0 text-amber-600" />
-           {pendingMatchesFile ? (
-             <p>這個檔案有上次未完成的轉錄（已完成 {pendingProgress.processedChunks} / {pendingProgress.totalChunks} 段），按「繼續轉錄」可從中斷處接著做。</p>
-           ) : (
-             <div className="flex-grow">
-               <p>
-                 有未完成的轉錄：<span className="font-medium break-all">{pendingProgress.fileName}</span>
-                 （已完成 {pendingProgress.processedChunks} / {pendingProgress.totalChunks} 段）。重新選擇這個檔案即可從中斷處繼續。
-               </p>
-               <button onClick={onDiscardPending} className="mt-1 text-xs text-amber-700 underline hover:text-amber-900">
-                 捨棄這份進度
-               </button>
-             </div>
-           )}
+           <div className="flex-grow min-w-0 space-y-2">
+             {pendingForFile && (
+               <p>這個檔案有上次未完成的轉錄（已完成 {pendingForFile.processedChunks} / {pendingForFile.totalChunks} 段），按「繼續轉錄」可從中斷處接著做。</p>
+             )}
+             {pendingOthers.map(p => (
+               <div key={`${p.fileSize}:${p.fileName}`}>
+                 <p>
+                   有未完成的轉錄：<span className="font-medium break-all">{p.fileName}</span>
+                   （已完成 {p.processedChunks} / {p.totalChunks} 段）。重新選擇這個檔案即可從中斷處繼續。
+                 </p>
+                 <button type="button" onClick={() => onDiscardPending(p)} className="mt-1 text-xs text-amber-700 underline hover:text-amber-900">
+                   捨棄這份進度
+                 </button>
+               </div>
+             ))}
+           </div>
          </div>
        )}
 
