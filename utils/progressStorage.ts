@@ -1,5 +1,6 @@
 import { TranscriptSegment, SpeakerHint } from "../types";
 import { validSegments } from "./segmentValidation";
+import { ChunkEdges } from "./chunkBoundary";
 
 interface SavedProgress {
   fileName: string;
@@ -12,6 +13,8 @@ interface SavedProgress {
   timestamp: number;
   /** 這份逐字稿開始轉錄時用的講者名單；續傳沿用，名字才不會前後不一 */
   speakers?: SpeakerHint[];
+  /** 各段開頭與結尾的原始結果，續傳後和相鄰的段落接合用 */
+  edges?: Record<number, ChunkEdges>;
   /** 最後由哪個分頁寫入 */
   owner?: string;
 }
@@ -65,6 +68,9 @@ const parse = (value: unknown): SavedProgress | null => {
       ? progress.completedChunks
       : Array.from({ length: progress.processedChunks }, (_, i) => i),
     speakers: Array.isArray(progress.speakers) ? progress.speakers : [],
+    // 舊版沒有；格式不對的那幾段不用，接合時會改成照時間取捨
+    edges: Object.fromEntries(Object.entries(progress.edges ?? {}).filter(([, e]) =>
+      validSegments(e?.head) && validSegments(e?.tail) && Array.isArray(e?.shown))),
   };
 };
 
@@ -110,7 +116,8 @@ export const saveProgress = (
   transcripts: TranscriptSegment[],
   completedChunks: number[],
   totalChunks: number,
-  speakers: SpeakerHint[] = []
+  speakers: SpeakerHint[] = [],
+  edges: Record<number, ChunkEdges> = {}
 ): void => {
   write({
     fileName,
@@ -121,6 +128,7 @@ export const saveProgress = (
     totalChunks,
     timestamp: Date.now(),
     speakers,
+    edges,
   });
 };
 

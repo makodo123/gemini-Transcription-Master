@@ -1,0 +1,105 @@
+import { describe, expect, it } from 'vitest';
+import { chunkEdges, keepOwnedSegments, removeBoundaryDuplicates, stitchBoundary } from '../../utils/chunkBoundary';
+import { TranscriptSegment } from '../../types';
+
+type Row = [seconds: number, text: string, speaker?: string];
+const rows = (prefix: string, list: Row[]): TranscriptSegment[] =>
+  list.map(([startTimeSeconds, text, speaker = 'A'], i) => ({ id: `${prefix}${i}`, speaker, timestamp: '', startTimeSeconds, text }));
+
+/** 和 useTranscription 相同的流程：第 1 段送出 0–310 秒，第 2 段送出 290–600 秒，切點在 300 */
+const join = (left: Row[], right: Row[], edit: (shown: TranscriptSegment[]) => TranscriptSegment[] = s => s) => {
+  const a = rows('a', left), b = rows('b', right);
+  const ownA = keepOwnedSegments(a, 0, 300, 310), ownB = keepOwnedSegments(b, 300, Infinity, 600);
+  const stitched = stitchBoundary([...edit(ownA), ...ownB], chunkEdges(a, ownA, 0, 300), chunkEdges(b, ownB, 300, Infinity), 300);
+  return removeBoundaryDuplicates(stitched.sort((x, y) => x.startTimeSeconds - y.startTimeSeconds), 300);
+};
+const texts = (segments: TranscriptSegment[]) => segments.map(s => s.text);
+
+const HIKING = '我喜歡爬山，去年爬完了玉山。另外我也養了一隻橘色的貓，名字叫做布丁。';
+const TEAM = '我希望可以帶一個小型的設計團隊，同時還是能自己動手做設計，不想完全變成管理職。';
+const OVERTIME = '偶爾趕上線的時候沒問題。不過如果每個星期都這樣，我會想先跟主管討論是不是時程安排得太緊。';
+
+describe('用文字接合前後兩段', () => {
+  it('前一段的時間標晚十幾秒（實際發生過）：不漏句、不重複、順序正確', () => {
+    const result = join([
+      [296, '你可以接受加班嗎？'],
+      [299, OVERTIME],
+      [308, '你下班之後喜歡做什麼？'],
+      [311, HIKING],
+      [317, '五年之後你希望自己在哪裡？'],
+      [320, '我希望可以帶一個小型的設計團隊，同時還是能自己動手做產品設計。'],
+    ], [
+      [291, '討論是不是時程安排得太緊。'],
+      [294, '你下班之後喜歡做什麼？'],
+      [296, HIKING],
+      [304, '五年之後你希望自己在哪裡？'],
+      [306, TEAM],
+      [313, '最後，你覺得自己最大的優點和缺點是什麼？'],
+    ]);
+    expect(texts(result)).toEqual([
+      '你可以接受加班嗎？', OVERTIME, '你下班之後喜歡做什麼？', HIKING,
+      '五年之後你希望自己在哪裡？', TEAM, '最後，你覺得自己最大的優點和缺點是什麼？',
+    ]);
+    // 時間以後一段的為準
+    expect(result.slice(2).map(s => s.startTimeSeconds)).toEqual([294, 296, 304, 306, 313]);
+  });
+
+  it('前一段的時間標早了也一樣', () => {
+    const result = join(
+      [[270, '你下班之後喜歡做什麼？'], [272, HIKING], [280, '五年之後你希望自己在哪裡？'], [282, '我希望可以帶一個小型的']],
+      [[294, '你下班之後喜歡做什麼？'], [296, HIKING], [304, '五年之後你希望自己在哪裡？'], [306, TEAM]],
+    );
+    expect(texts(result)).toEqual(['你下班之後喜歡做什麼？', HIKING, '五年之後你希望自己在哪裡？', TEAM]);
+  });
+
+  it('一段把兩句合成一句、另一段分成兩句：內容只出現一次', () => {
+    const question = '五年之後你希望自己在哪裡？';
+    expect(texts(join([[294, HIKING], [303, question + TEAM.slice(0, 24)]], [[294, HIKING], [303, question], [306, TEAM]]))).toEqual([HIKING, question, TEAM]);
+    expect(texts(join([[294, HIKING], [303, question], [306, TEAM]], [[294, HIKING], [303, question + TEAM]])).join('')).toBe(HIKING + question + TEAM);
+  });
+
+  it('只有一邊轉到的句子保留', () => {
+    const result = join(
+      [[290, '你下班之後喜歡做什麼？'], [293, '這句只有前一段聽到了'], [299, HIKING]],
+      [[290, '你下班之後喜歡做什麼？'], [299, HIKING], [304, '這一句只有後段轉出來'], [308, TEAM]],
+    );
+    expect(texts(result)).toEqual(['你下班之後喜歡做什麼？', '這句只有前一段聽到了', HIKING, '這一句只有後段轉出來', TEAM]);
+  });
+
+  it('同一句真的說了兩次時，兩次都保留', () => {
+    const repeated = '這個部分我們再確認一次';
+    const result = join([[280, repeated], [296, HIKING], [303, repeated]], [[296, HIKING], [303, repeated], [320, repeated]]);
+    expect(texts(result)).toEqual([repeated, HIKING, repeated, repeated]);
+  });
+
+  it('只有數字不同的句子（唸清單、題號）不是同一句', () => {
+    const item = (n: number): string => `第 ${n} 項是辦公用品，請大家記得登記。`;
+    const left: Row[] = [1, 2, 3, 4, 5].map(n => [280 + n * 5, item(n)]), right: Row[] = [3, 4, 5, 6, 7].map(n => [280 + n * 5, item(n)]);
+    expect(texts(join(left, right))).toEqual([1, 2, 3, 4, 5, 6, 7].map(item));
+    expect(texts(join(left.slice(0, 3), right.slice(2)))).toEqual([1, 2, 3, 5, 6, 7].map(item));
+    expect(texts(join([[296, '第三題的答案是乙']], [[301, '第四題的答案是乙']]))).toEqual(['第三題的答案是乙', '第四題的答案是乙']);
+  });
+
+  it('很短的回答（「好。」）不會因為接合而消失', () => {
+    const result = join([[292, HIKING], [299, '好。']], [[292, HIKING], [299, '好。'], [304, TEAM], [312, '對。']]);
+    expect(texts(result)).toEqual([HIKING, '好。', TEAM, '對。']);
+  });
+
+  it('切點附近找不到相同的句子：照時間取捨，和原本一樣', () => {
+    const result = join([[280, '前一段的最後一句話'], [305, '重疊的部分歸後一段']], [[292, '內容完全不同的句子'], [312, '後面接著討論其他事情']]);
+    expect(texts(result)).toEqual(['前一段的最後一句話', '後面接著討論其他事情']);
+  });
+
+  it('切點前後的講者各用各段的名稱；已改名的沿用', () => {
+    const left: Row[] = [[290, '你下班之後喜歡做什麼？', '講者 1'], [304, HIKING, '講者 2']];
+    const right: Row[] = [[290, '你下班之後喜歡做什麼？', '講者 2'], [304, HIKING, '講者 1']];
+    expect(join(left, right).map(s => s.speaker)).toEqual(['講者 1', '講者 1']);
+    expect(join(left, right, shown => shown.map(s => ({ ...s, speaker: '王小明' }))).map(s => s.speaker)).toEqual(['王小明', '講者 1']);
+  });
+
+  it('使用者已經改過或刪掉切點附近的句子：不動，保留修改', () => {
+    const left: Row[] = [[285, '你下班之後喜歡做什麼？'], [290, HIKING]], right: Row[] = [[290, HIKING], [306, TEAM]];
+    expect(texts(join(left, right, s => s.map(x => x.id === 'a1' ? { ...x, text: '改過的內容' } : x)))).toEqual(['你下班之後喜歡做什麼？', '改過的內容', TEAM]);
+    expect(texts(join(left, right, s => s.filter(x => x.id !== 'a1')))).toEqual(['你下班之後喜歡做什麼？', TEAM]);
+  });
+});

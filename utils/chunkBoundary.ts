@@ -44,3 +44,169 @@ export const removeBoundaryDuplicates = (segments: TranscriptSegment[], chunkDur
   }
   return result;
 };
+
+/** 一段開頭與結尾附近的原始結果（還沒依時間取捨），等相鄰那段轉好再接合 */
+export interface ChunkEdges {
+  head: TranscriptSegment[];
+  tail: TranscriptSegment[];
+  /** 其中已經照時間放進逐字稿的句子（id） */
+  shown: string[];
+}
+
+// 模型標的時間實測可能差十幾秒，範圍要比重疊的 10 秒大
+const HEAD_SECONDS = 25;
+const TAIL_SECONDS = 40;
+
+export const chunkEdges = (segments: TranscriptSegment[], owned: TranscriptSegment[], ownStart: number, ownEnd: number): ChunkEdges => {
+  const headEnd = segments.findIndex(s => s.startTimeSeconds >= ownStart + HEAD_SECONDS);
+  const head = headEnd === -1 ? segments : segments.slice(0, headEnd);
+  const rest = segments.slice(head.length);
+  const tailStart = rest.findIndex(s => s.startTimeSeconds >= ownEnd - TAIL_SECONDS);
+  const tail = tailStart === -1 ? [] : rest.slice(tailStart);
+  const inEdges = new Set([...head, ...tail].map(s => s.id));
+  return { head, tail, shown: owned.flatMap(s => s.id && inEdges.has(s.id) ? [s.id] : []) };
+};
+
+/** 兩段文字依序共同出現的字數（最長共同子序列） */
+const commonLength = (a: string, b: string): number => {
+  let row = new Array<number>(b.length + 1).fill(0);
+  for (const char of a) {
+    const next = [0];
+    for (let j = 1; j <= b.length; j++) next[j] = char === b[j - 1] ? row[j - 1] + 1 : Math.max(row[j], next[j - 1]);
+    row = next;
+  }
+  return row[b.length];
+};
+
+/**
+ * 兩句的數字對不對得上：「第 1 項」和「第 2 項」其他字都一樣，但不是同一句。
+ * 國字與阿拉伯數字分開比（同一句可能一邊寫「十八」、另一邊寫「18」）；「一」太常見，不看。
+ */
+const sameNumbers = (part: string, whole: string): boolean =>
+  [/\d+/g, /[二三四五六七八九十百千兩]+/g].every(pattern => {
+    const wanted = part.match(pattern) ?? [], found = whole.match(pattern) ?? [];
+    if (wanted.length === 0 || found.length === 0) return true;
+    let k = 0;
+    for (const n of found) if (n === wanted[k]) k++;
+    return k === wanted.length;
+  });
+
+/** 兩段各自轉出的是不是同一句（用字可能略有不同，也可能有一邊只聽到半句）；是的話傳回相符的程度 */
+const matchScore = (a: TranscriptSegment, b: TranscriptSegment): number => {
+  const x = normalize(a.text), y = normalize(b.text);
+  const [short, long] = x.length <= y.length ? [x, y] : [y, x];
+  if (short.length < MIN_DUPLICATE_LENGTH || !sameNumbers(short, long)) return 0;
+  const apart = Math.abs(a.startTimeSeconds - b.startTimeSeconds);
+  // 時間差很多時，短句可能是真的又說了一次
+  if (apart > 35 || (apart > 15 && short.length < 8)) return 0;
+  const common = commonLength(short, long);
+  const ratio = common / short.length;
+  const same = short.length * 2 >= long.length ? ratio >= 0.7 : long.includes(short) || (short.length >= 8 && ratio >= 0.85);
+  // 同一句說了好幾次時，選時間最接近的
+  return same ? common * (1 - apart / 70) : 0;
+};
+
+/** 依順序找出兩邊相同的句子，回傳 [a 的位置, b 的位置]，不會交叉 */
+const alignSegments = (a: TranscriptSegment[], b: TranscriptSegment[]): [number, number][] => {
+  const best = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
+  const scores = a.map(x => b.map(y => matchScore(x, y)));
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) {
+      best[i][j] = Math.max(best[i + 1][j], best[i][j + 1], scores[i][j] ? scores[i][j] + best[i + 1][j + 1] : 0);
+    }
+  }
+  const pairs: [number, number][] = [];
+  for (let i = 0, j = 0; i < a.length && j < b.length;) {
+    if (scores[i][j] && best[i][j] === scores[i][j] + best[i + 1][j + 1]) pairs.push([i++, j++]);
+    else if (best[i][j] === best[i + 1][j]) i++;
+    else j++;
+  }
+  return pairs;
+};
+
+/** 這一句的內容有多少已經在另外這幾句裡（0–1）；另一邊可能把它分成兩句，或和別句合成一句 */
+const coverage = (segment: TranscriptSegment, others: (TranscriptSegment | undefined)[]): number => {
+  const text = normalize(segment.text);
+  if (text.length < MIN_DUPLICATE_LENGTH) return others.length > 0 ? 1 : 0;
+  const texts = others.map(s => normalize(s?.text ?? ''));
+  return Math.max(0, ...texts.map((t, i) => {
+    const other = t + (texts[i + 1] ?? '');
+    return sameNumbers(text, other) ? commonLength(text, other) / text.length : 0;
+  }));
+};
+
+const textLength = (segments: TranscriptSegment[]) => segments.reduce((sum, s) => sum + normalize(s.text).length, 0);
+
+/** 兩段都轉到的同一句：選較完整的文字，時間與講者依它落在哪一段 */
+const pickFuller = (x: TranscriptSegment, y: TranscriptSegment, afterY: TranscriptSegment | undefined, cut: number): TranscriptSegment => {
+  const xLength = normalize(x.text).length, yLength = normalize(y.text).length;
+  const xLonger = xLength > yLength * 1.2, yLonger = yLength > xLength * 1.2;
+  // 前一段越後面時間越容易偏，以後一段的為準；後一段從句子中間開始聽時，它的時間會太晚
+  const startTimeSeconds = xLonger ? Math.min(x.startTimeSeconds, y.startTimeSeconds) : y.startTimeSeconds;
+  const own = startTimeSeconds < cut ? x : y;
+  // 前一段把兩句合成一句（結尾還可能被切斷），後一段分成兩句：用後一段的，下一句才不會重複
+  const splitInRight = xLonger && afterY !== undefined && coverage(x, [y]) < 0.8 && coverage(x, [y, afterY]) >= 0.8;
+  const fuller = splitInRight || yLonger ? y : xLonger ? x : own;
+  return { ...own, text: fuller.text, startTimeSeconds: splitInRight ? y.startTimeSeconds : startTimeSeconds };
+};
+
+/**
+ * 用文字接合前後兩段：兩段都轉到的句子只留一份（較完整的），只有一邊轉到的保留。
+ * 找不到相同的句子（例如切點附近沒人說話）時回傳 null，由呼叫端照時間取捨。
+ */
+export const mergeOverlap = (tail: TranscriptSegment[], head: TranscriptSegment[], cut: number): TranscriptSegment[] | null => {
+  const pairs = alignSegments(tail, head);
+  if (pairs.length === 0) return null;
+  const picked = pairs.map(([i, j]) => pickFuller(tail[i], head[j], head[j + 1], cut));
+
+  const merged: TranscriptSegment[] = [];
+  let i = 0, j = 0;
+  for (let p = 0; p <= pairs.length; p++) {
+    // 兩個相同句子之間，以一邊為主，另一邊只補上它沒有的內容；最前面以前一段為主，最後面以後一段為主
+    const [nextI, nextJ] = pairs[p] ?? [tail.length, head.length];
+    const a = tail.slice(i, nextI), b = head.slice(j, nextJ);
+    const tailIsMain = p === 0 || (p < pairs.length && textLength(a) >= textLength(b));
+    // 採用的句子比這一邊原本的長，代表另一邊把旁邊的句子也合進去了：已經包含在裡面的不再放一次。
+    // 其他情況一律保留，同一句可能真的連說兩次
+    const absorbed = [p - 1, p].flatMap(q => {
+      if (!pairs[q]) return [];
+      const own = tailIsMain ? tail[pairs[q][0]] : head[pairs[q][1]];
+      return textLength([picked[q]]) > textLength([own]) ? [picked[q]] : [];
+    });
+    const main = (tailIsMain ? a : b).filter(s =>
+      normalize(s.text).length < MIN_DUPLICATE_LENGTH || absorbed.every(n => coverage(s, [n]) < 0.8));
+    const extra = (tailIsMain ? b : a).filter(s => coverage(s, [picked[p - 1], ...main, picked[p]]) < 0.65);
+    merged.push(...(tailIsMain ? [...main, ...extra] : [...extra, ...main]));
+    if (p === pairs.length) break;
+    merged.push(picked[p]);
+    i = nextI + 1;
+    j = nextJ + 1;
+  }
+  // 順序以文字為準：前面的句子時間標得太晚時往前移，之後依時間排序才不會亂掉
+  for (let k = merged.length - 2; k >= 0; k--) {
+    if (merged[k].startTimeSeconds > merged[k + 1].startTimeSeconds) {
+      merged[k] = { ...merged[k], startTimeSeconds: merged[k + 1].startTimeSeconds };
+    }
+  }
+  return merged;
+};
+
+/**
+ * 前後兩段都轉好後，把逐字稿裡切點附近先照時間放的句子換成接合好的。
+ * 使用者已經改過或刪掉其中的句子時不動，以免蓋掉修改。
+ */
+export const stitchBoundary = (transcripts: TranscriptSegment[], left: ChunkEdges, right: ChunkEdges, cut: number): TranscriptSegment[] => {
+  const raw = [...left.tail, ...right.head];
+  const shown = new Set([...left.shown, ...right.shown]);
+  const current = new Map(transcripts.map(s => [s.id, s]));
+  if (raw.some(s => s.id && shown.has(s.id) && current.get(s.id)?.text !== s.text)) return transcripts;
+
+  const merged = mergeOverlap(left.tail, right.head, cut);
+  if (!merged) return transcripts;
+  const replaced = new Set(raw.map(s => s.id));
+  return [
+    ...transcripts.filter(s => !replaced.has(s.id)),
+    // 講者可能已經被使用者改名
+    ...merged.map(s => ({ ...s, speaker: current.get(s.id)?.speaker ?? s.speaker })),
+  ];
+};

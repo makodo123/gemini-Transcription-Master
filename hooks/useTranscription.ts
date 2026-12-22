@@ -1,6 +1,6 @@
 import { useState, useRef, useMemo, useCallback, useEffect } from 'react';
 import { decodeAudio, getChunkCount, pcmChunkToWav, chunkWindow, formatTime, TRANSCRIBE_SAMPLE_RATE } from '../utils/audioUtils';
-import { keepOwnedSegments, removeBoundaryDuplicates } from '../utils/chunkBoundary';
+import { ChunkEdges, chunkEdges, keepOwnedSegments, removeBoundaryDuplicates, stitchBoundary } from '../utils/chunkBoundary';
 import { transcribeChunk, getPreferredModel, getActiveModel, requestLog, RequestLogEntry, cleanSpeakerHints } from '../services/geminiService';
 import { AppStatus, TranscriptSegment, ProcessingStats, SpeakerHint } from '../types';
 import { SpeakerChange, swapSpeakersInChunk, applySpeakerChanges, revertSpeakerChanges } from '../utils/speakerSwap';
@@ -111,6 +111,8 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
   fileRef.current = file;
   // 目前這份逐字稿開始轉錄時用的講者名單；重試失敗段落時沿用，名字才不會前後不一
   const transcriptHintsRef = useRef<SpeakerHint[]>([]);
+  // 各段開頭與結尾的原始結果，等相鄰的段落轉好（可能是續傳、重試時）再接合
+  const edgesRef = useRef<Record<number, ChunkEdges>>({});
   // 轉錄完成後設為 true，避免延後執行的 state 更新又把進度寫回 localStorage
   const progressClosedRef = useRef<boolean>(false);
 
@@ -185,6 +187,7 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
   /** 打開自動保存的逐字稿 */
   const restore = (segments: TranscriptSegment[]) => {
     transcriptHintsRef.current = [];
+    edgesRef.current = {};
     setTranscripts(segments.map(withId));
     setStatus(AppStatus.IDLE);
     setErrorMsg(null);
@@ -316,6 +319,7 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
       if (savedProgress && !resuming) clearProgress(file.name, file.size);
       if (resuming) hints = savedProgress!.speakers ?? [];
       transcriptHintsRef.current = hints;
+      if (!retryChunks) edgesRef.current = resuming ? { ...savedProgress!.edges } : {};
       const allChunks = Array.from({ length: totalChunks }, (_, i) => i);
       const completed = new Set<number>(
         retryChunks ? allChunks.filter(i => !retryChunks.has(i))
@@ -366,7 +370,10 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
       setStatus(AppStatus.PROCESSING);
 
       // 3. Process chunks with a small worker pool
-      const addSegments = (segments: TranscriptSegment[], chunkIndex: number) => {
+      const addSegments = (segments: TranscriptSegment[], chunkIndex: number, chunkEdge?: ChunkEdges) => {
+        if (chunkEdge) edgesRef.current = { ...edgesRef.current, [chunkIndex]: chunkEdge };
+        const edges = edgesRef.current;
+        const added = segments.map(withId);
         const chunkFailed = segments.some(seg => seg.failedChunk !== undefined);
         (chunkFailed ? failed : completed).add(chunkIndex);
         doneThisRun++;
@@ -375,11 +382,15 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
         setTranscripts(prev => {
           // 片段完成順序不固定，依時間排序後再顯示（sort 為穩定排序，同段內順序不變）；
           // 以 prev 為基礎，保留使用者在轉錄途中做的編輯
-          const sorted = [...prev, ...segments.map(withId)].sort((a, b) => a.startTimeSeconds - b.startTimeSeconds);
-          // 切點附近前後兩段都轉到的同一句只留一次
+          let next = [...prev, ...added];
+          // 和已轉好的相鄰段落用文字接合；切點附近沒有相同句子的，維持照時間取捨、只留一次
+          for (const right of [chunkIndex, chunkIndex + 1]) {
+            if (edges[right - 1] && edges[right]) next = stitchBoundary(next, edges[right - 1], edges[right], right * CHUNK_DURATION);
+          }
+          const sorted = next.sort((a, b) => a.startTimeSeconds - b.startTimeSeconds);
           const updated = removeBoundaryDuplicates(sorted, CHUNK_DURATION);
           if (!progressClosedRef.current) {
-            saveProgress(file.name, file.size, updated, completedList, totalChunks, hints);
+            saveProgress(file.name, file.size, updated, completedList, totalChunks, hints, edges);
           }
           return updated;
         });
@@ -437,8 +448,10 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
             // 已停止：結果不寫入，這段之後續傳會再送
             if (signal.aborted) return;
             onChunkSucceeded();
-            // 重疊部分的句子歸前後段負責
-            addSegments(keepOwnedSegments(newSegments, range.ownStart, range.ownEnd, range.audioEnd), i);
+            // 重疊部分的句子先照時間歸前後段負責，兩段都轉好後再用文字接合
+            const raw = newSegments.map(withId);
+            const owned = keepOwnedSegments(raw, range.ownStart, range.ownEnd, range.audioEnd);
+            addSegments(owned, i, chunkEdges(raw, owned, range.ownStart, range.ownEnd));
           } catch (err) {
             if (signal.aborted) return;
             console.error(err);

@@ -189,3 +189,36 @@ test('每日額度用完：不重試，直接暫停並說明隔天重置，不�
   await expect(page.getByText(/預估還要/)).toHaveCount(0);
   expect(gemini.requests.filter(c => c !== 0).length).toBeLessThanOrEqual(2); // 沒有重試
 });
+
+test('段落交界：第 1 段的時間標晚十幾秒時，不漏句也不重複；中途重新整理後續傳也一樣', async ({ page, openApp, gemini, dialogs }) => {
+  gemini.shiftTimestamps = false;
+  const seg = (timestamp: string, text: string) => ({ speaker: 'A', timestamp, text });
+  const HIKING = '我喜歡爬山，去年爬完了玉山，另外也養了一隻貓。';
+  const TEAM = '我希望可以帶一個小型的設計團隊，同時自己動手做設計，不想完全變成管理職。';
+  let secondReady = false;
+  gemini.handler = chunk => {
+    if (chunk === 0) return [
+      seg('00:05', '開場'), seg('04:56', '你可以接受加班嗎？'), seg('05:08', '你下班之後喜歡做什麼？'),
+      seg('05:11', HIKING), seg('05:17', '五年之後你希望自己在哪裡？'), seg('05:20', '我希望可以帶一個小型的設計團隊，同時自己動手'),
+    ];
+    if (chunk === 1) return secondReady ? [
+      seg('00:04', '你下班之後喜歡做什麼？'), seg('00:06', HIKING), seg('00:14', '五年之後你希望自己在哪裡？'), seg('00:16', TEAM),
+    ] : 'hang';
+    return [seg('00:30', '結尾')];
+  };
+  await openApp();
+  await page.setInputFiles('input[type=file]', meetingWav());
+  await startButton(page).click();
+  await expect(page.getByText(/已完成 2 \/ 3 段/)).toBeVisible();
+
+  // 第 2 段還沒轉好就重新整理：續傳後仍能和之前轉好的第 1 段接合
+  dialogs.allowLeave = true;
+  await page.reload();
+  secondReady = true;
+  await page.setInputFiles('input[type=file]', meetingWav());
+  await page.getByRole('button', { name: /^(開始|繼續)轉錄$/ }).click();
+  await expect(page.getByText('完成！', { exact: true })).toBeVisible();
+  expect(await transcriptTexts(page)).toEqual([
+    '開場', '你可以接受加班嗎？', '你下班之後喜歡做什麼？', HIKING, '五年之後你希望自己在哪裡？', TEAM, '結尾',
+  ]);
+});
