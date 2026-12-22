@@ -150,6 +150,13 @@ interface GeminiResponseItem {
   text?: unknown;
 }
 
+/** 沒有名單時 Gemini 自己編號，偶爾寫法不一（實測「講者 2」中間夾了一句「speaker 2」），會多出一位講者：統一寫法 */
+const normalizeSpeaker = (speaker: string): string => {
+  const name = toTraditional(speaker).trim();
+  const number = name.match(/^(?:speaker|講者|說話者|發言者|發言人)[\s_-]*0*(\d+)$/i)?.[1];
+  return number ? `講者 ${number}` : name;
+};
+
 /**
  * 把模型回傳的句子整理成逐字稿段落。沒有文字的略過；時間看不懂的不能丟掉（內容會無聲消失），
  * 放在前一句的時間，前面都沒有就用後一句的，全部都看不懂就放在這段開頭。
@@ -160,7 +167,7 @@ const toSegments = (items: (GeminiResponseItem | null)[], audioStart: number, ow
       ? [{
           text: toTraditional(item.text),
           // 有名單時名字是使用者自己填的，照原樣
-          speaker: typeof item.speaker !== 'string' ? '' : hasSpeakerList ? item.speaker : toTraditional(item.speaker),
+          speaker: typeof item.speaker !== 'string' ? '' : hasSpeakerList ? item.speaker : normalizeSpeaker(item.speaker),
           timestamp: typeof item.timestamp === 'string' ? item.timestamp : '',
         }]
       : []);

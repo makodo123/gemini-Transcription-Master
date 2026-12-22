@@ -359,6 +359,16 @@ it('Gemini 夾了簡體字：內文與自己取的講者名稱改成繁體，使
   expect(await transcribeChunk(audio, 'key', 0, 0, { speakers: [{ name: '面试官', role: '' }] })).toMatchObject([{ speaker: '面试官', text: '你有什麼問題？' }]);
 });
 
+it('沒有名單時講者編號統一寫成「講者 2」，不會因為寫法不同多出一位；真正的名字不動', async () => {
+  const names = ['講者 2', 'speaker 2', 'Speaker 02', 'SPEAKER_2', '講者2', '说话者 2', ' 講者 2 '];
+  const others = ['講者 12', '王小明', 'Speaker', 'Amy 2', '主持人'];
+  generateContent.mockResolvedValue(reply([...names, ...others].map(speaker => ({ speaker, timestamp: '00:01', text: '好' }))));
+  const speakers = (await transcribeChunk(audio, 'key', 0, 0)).map(s => s.speaker);
+  expect(speakers).toEqual([...names.map(() => '講者 2'), ...others]);
+  // 使用者自己填的名字照原樣
+  expect((await transcribeChunk(audio, 'key', 0, 0, { speakers: [{ name: 'speaker 2', role: '' }] }))[1].speaker).toBe('speaker 2');
+});
+
 describe('模型忙碌（503）', () => {
   const busy = () => new Error('{"error":{"code":503,"message":"This model is currently experiencing high demand.","status":"UNAVAILABLE"}}');
   const ok = reply([{ speaker: 'A', timestamp: '00:01', text: '好' }]);
