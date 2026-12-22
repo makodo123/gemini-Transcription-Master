@@ -114,23 +114,62 @@ const switchToFallbackModel = async (apiKey: string, failedModel: string): Promi
   return next;
 };
 
+// 正常一段約 15–40 秒；連線卡住時不能永遠等下去，逾時就當成失敗重試
+export const REQUEST_TIMEOUT_MS = 5 * 60 * 1000;
+const VALIDATE_TIMEOUT_MS = 15 * 1000;
+
+const withTimeout = <T,>(work: Promise<T>, ms: number, onTimeout?: () => void): Promise<T> =>
+  new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error('Gemini request timed out'));
+      onTimeout?.();
+    }, ms);
+    work.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
+
 export type ApiKeyCheck = 'valid' | 'invalid' | 'unknown';
 
 /** 儲存前確認 API Key 有效：列模型不耗額度。網路問題等無法判斷時回傳 unknown */
 export const validateApiKey = async (apiKey: string): Promise<ApiKeyCheck> => {
   try {
-    await listModels(apiKey, 1);
+    await withTimeout(listModels(apiKey, 1), VALIDATE_TIMEOUT_MS);
     return 'valid';
   } catch (error) {
     return parseGeminiError(error).type === ErrorType.INVALID_API_KEY ? 'invalid' : 'unknown';
   }
 };
 
+/** 模型回傳的一句；雖然指定了格式，欄位仍可能缺漏，用之前要檢查 */
 interface GeminiResponseItem {
-  speaker: string;
-  timestamp: string;
-  text: string;
+  speaker?: unknown;
+  timestamp?: unknown;
+  text?: unknown;
 }
+
+/**
+ * 把模型回傳的句子整理成逐字稿段落。沒有文字的略過；時間看不懂的不能丟掉（內容會無聲消失），
+ * 放在前一句的時間，前面都沒有就用後一句的，全部都看不懂就放在這段開頭。
+ */
+const toSegments = (items: (GeminiResponseItem | null)[], audioStart: number, ownStart: number): TranscriptSegment[] => {
+  const rows = items.flatMap(item =>
+    typeof item?.text === 'string' && item.text.trim()
+      ? [{
+          text: item.text,
+          speaker: typeof item.speaker === 'string' ? item.speaker : '',
+          timestamp: typeof item.timestamp === 'string' ? item.timestamp : '',
+        }]
+      : []);
+  // 模型偶爾會回 HH:MM:SS，不能只當 MM:SS 拆
+  const times = rows.map(row => {
+    const seconds = parseTimeStringToSeconds(row.timestamp);
+    return seconds === null ? null : audioStart + seconds;
+  });
+  let last = times.find(time => time !== null) ?? ownStart;
+  return rows.map((row, i) => {
+    last = times[i] ?? last;
+    return { ...row, startTimeSeconds: last };
+  });
+};
 
 interface TranscribeOptions {
   maxRetries?: number;
@@ -141,6 +180,8 @@ interface TranscribeOptions {
   signal?: AbortSignal;
   /** 轉錄前填的講者（已用 cleanSpeakerHints 整理過） */
   speakers?: SpeakerHint[];
+  /** 這段負責的範圍從第幾秒開始（送出的音訊前面多帶了重疊的部分） */
+  ownStart?: number;
 }
 
 /** 聽不出是誰、或名單以外的人 */
@@ -214,7 +255,7 @@ export interface RequestLogEntry {
 export const requestLog: RequestLogEntry[] = [];
 
 /**
- * 带重试机制的转录函数
+ * 失敗時自動重試（可重試的錯誤才重試）
  */
 const transcribeWithRetry = async (
   fn: () => Promise<TranscriptSegment[]>,
@@ -236,7 +277,7 @@ const transcribeWithRetry = async (
 
       if (attempt < maxRetries) {
         console.log(`Retry ${attempt + 1}/${maxRetries} for chunk ${chunkIndex + 1}`);
-        // 指数退避策略
+        // 每次重試的等待時間加倍
         const baseDelay = rateLimited ? RATE_LIMIT_RETRY_DELAY : retryDelay;
         await sleep(baseDelay * Math.pow(2, attempt), signal);
         if (signal?.aborted) throw error;
@@ -266,7 +307,12 @@ export const transcribeChunk = async (
 
     const prompt = buildTranscriptionPrompt(options?.speakers);
 
-    const generate = (model: string) => ai.models.generateContent({
+    const generate = (model: string) => {
+      // 使用者停止、或這次請求逾時，都要真的中斷連線
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      options?.signal?.addEventListener('abort', abort, { once: true });
+      const request = ai.models.generateContent({
       model,
       contents: {
         parts: [
@@ -280,7 +326,7 @@ export const transcribeChunk = async (
         ]
       },
       config: {
-        abortSignal: options?.signal,
+        abortSignal: controller.signal,
         // 逐字稿是聽寫任務，幾乎不需要推理；思考內容也要逐字產生，設為最低以縮短等待時間
         thinkingConfig: thinkingConfigFor(model),
         responseMimeType: "application/json",
@@ -298,6 +344,9 @@ export const transcribeChunk = async (
         }
       }
     });
+      return withTimeout(request, REQUEST_TIMEOUT_MS, abort)
+        .finally(() => options?.signal?.removeEventListener('abort', abort));
+    };
 
     let model = activeModel;
     log.model = model;
@@ -348,7 +397,7 @@ export const transcribeChunk = async (
       throw new Error(`No response from Gemini ${diagnostics}`);
     }
 
-    let parsed: GeminiResponseItem[] = [];
+    let parsed: (GeminiResponseItem | null)[] = [];
     try {
       parsed = JSON.parse(responseText);
     } catch (e) {
@@ -361,18 +410,7 @@ export const transcribeChunk = async (
 
     log.ok = true;
 
-    // Process timestamps to be absolute based on chunk offset
-    return parsed.map(item => {
-      // 模型偶爾會回 HH:MM:SS，不能只當 MM:SS 拆
-      const absoluteSeconds = startTimeOffset + (parseTimeStringToSeconds(item.timestamp) ?? 0);
-      
-      return {
-        speaker: item.speaker,
-        timestamp: item.timestamp, // Keep original relative string for reference if needed
-        startTimeSeconds: absoluteSeconds,
-        text: item.text
-      };
-    });
+    return toSegments(parsed, startTimeOffset, options?.ownStart ?? startTimeOffset);
 
   } catch (error) {
     console.error(`Error transcribing chunk ${chunkIndex}:`, error);

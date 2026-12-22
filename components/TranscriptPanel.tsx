@@ -39,6 +39,11 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
   const [playable, setPlayable] = useState(true);
   const [currentTime, setCurrentTime] = useState(0);
   const canPlay = !!audioUrl && playable;
+  // 換了音檔：上一個檔案不能播，不代表這個也不能
+  useEffect(() => {
+    setPlayable(true);
+    setCurrentTime(0);
+  }, [audioUrl]);
 
   // 手機只固定播放器與復原列（工具列太高）；桌機工具列也固定，播放器接在工具列下方
   const toolbarRef = useRef<HTMLDivElement>(null);
@@ -63,7 +68,8 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
     const audio = audioRef.current;
     if (!audio) return;
     audio.currentTime = Math.max(0, seconds - 0.5);
-    void audio.play();
+    // 還沒播就又按暫停、或瀏覽器不讓播時會被拒絕，不是錯誤
+    audio.play().catch(() => {});
   }, []);
 
   // 目前播放到的那一段：開始時間不晚於播放位置的最後一段

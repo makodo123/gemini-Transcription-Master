@@ -1,5 +1,5 @@
 /**
- * 错误类型定义
+ * 錯誤類型
  */
 export enum ErrorType {
   NETWORK_ERROR = 'NETWORK_ERROR',
@@ -7,12 +7,14 @@ export enum ErrorType {
   AUDIO_DECODE_ERROR = 'AUDIO_DECODE_ERROR',
   QUOTA_EXCEEDED = 'QUOTA_EXCEEDED',
   INVALID_API_KEY = 'INVALID_API_KEY',
+  /** 帳號或地區的限制：每一段都會失敗，換段落、重試都沒用 */
+  ACCESS_DENIED = 'ACCESS_DENIED',
   MODEL_UNAVAILABLE = 'MODEL_UNAVAILABLE',
   UNKNOWN_ERROR = 'UNKNOWN_ERROR'
 }
 
 /**
- * 应用错误类
+ * 應用程式錯誤：帶著給使用者看的說明與是否值得重試
  */
 export class AppError extends Error {
   type: ErrorType;
@@ -56,19 +58,37 @@ export const isModelNotFoundError = (error: unknown): boolean => {
 };
 
 /**
- * 解析 Gemini API 错误
+ * 把 Gemini API 的錯誤轉成白話說明
  */
 export const parseGeminiError = (error: any): AppError => {
   const errorMessage = error?.message || error?.toString() || '';
 
-  // API Key 错误
-  if (/API key|API_KEY_INVALID|authentication/i.test(errorMessage)) {
+  // API Key 錯誤
+  if (/API key|API_KEY_INVALID|authentication|UNAUTHENTICATED/i.test(errorMessage)) {
     return new AppError(
       ErrorType.INVALID_API_KEY,
       errorMessage,
       'API Key 無效或已過期',
       false
     );
+  }
+
+  // Key 本身存在，但被擋下：設了網站或服務限制、專案被停用等
+  if (/PERMISSION_DENIED|"code"\s*:\s*403/i.test(errorMessage)) {
+    return new AppError(
+      ErrorType.INVALID_API_KEY,
+      errorMessage,
+      '這組 API Key 沒有使用權限，可能是設了使用限制，或所屬的 Google 專案被停用',
+      false
+    );
+  }
+
+  if (/location is not supported/i.test(errorMessage)) {
+    return new AppError(ErrorType.ACCESS_DENIED, errorMessage, 'Google 沒有在您目前的地區提供 Gemini API', false);
+  }
+
+  if (/"code"\s*:\s*402/.test(errorMessage)) {
+    return new AppError(ErrorType.ACCESS_DENIED, errorMessage, '這個 Google 專案的付費額度已用完，請到 Google AI Studio 儲值', false);
   }
 
   // 配額超限
@@ -82,7 +102,8 @@ export const parseGeminiError = (error: any): AppError => {
   }
 
   // 網絡錯誤
-  if (errorMessage.includes('network') || errorMessage.includes('fetch')) {
+  // Chrome 是 Failed to fetch、Firefox 是 NetworkError、Safari 是 Load failed
+  if (/network|fetch|load failed|connection/i.test(errorMessage)) {
     return new AppError(
       ErrorType.NETWORK_ERROR,
       errorMessage,
@@ -128,7 +149,8 @@ export const parseGeminiError = (error: any): AppError => {
     ErrorType.API_ERROR,
     errorMessage,
     `Gemini 回傳了錯誤${code ? `（錯誤代碼 ${code}）` : ''}`,
-    true
+    // 4xx 是請求本身的問題，重送一樣的內容結果也一樣（408 逾時除外）
+    !code?.startsWith('4') || code === '408'
   );
 };
 

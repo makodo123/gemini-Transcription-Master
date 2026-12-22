@@ -31,7 +31,7 @@ test.describe('API Key 驗證', () => {
     await page.getByRole('button', { name: '設定 API Key' }).click();
     await page.getByLabel('API Key', { exact: true }).fill('wrong-key');
     await page.keyboard.press('Enter');
-    await expect(page.getByRole('alert')).toContainText('這組 API Key 無效');
+    await expect(page.getByRole('alert')).toContainText('這組 API Key 無法使用');
     await expect(page.getByRole('dialog')).toBeVisible();
     expect(await page.evaluate(() => localStorage.getItem('gemini_api_key'))).toBeNull();
   });

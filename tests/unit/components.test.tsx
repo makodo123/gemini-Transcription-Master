@@ -68,7 +68,7 @@ describe('ApiKeyModal', () => {
     fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'wrong' } });
     fireEvent.submit(screen.getByLabelText('API Key').closest('form')!);
     expect(await screen.findByRole('alert')).toBeTruthy();
-    expect(screen.getByRole('alert').textContent).toContain('這組 API Key 無效');
+    expect(screen.getByRole('alert').textContent).toContain('這組 API Key 無法使用');
     expect(props.validate).toHaveBeenCalledWith('wrong');
     expect(props.onSave).not.toHaveBeenCalled();
     expect(props.onClose).not.toHaveBeenCalled();

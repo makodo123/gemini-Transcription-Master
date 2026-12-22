@@ -54,3 +54,17 @@ test.describe('手機標題列', () => {
     });
   }
 });
+
+test('打開 6,000 句的逐字稿（約 8 小時的錄音）不會卡住', async ({ page, openApp }) => {
+  await openApp();
+  await page.evaluate(() => localStorage.setItem('transcription_last', JSON.stringify({
+    fileName: 'long.mp3', fileSize: 1, savedAt: Date.now(),
+    transcripts: Array.from({ length: 6000 }, (_, i) => ({ id: `s${i}`, speaker: `講者 ${i % 3 + 1}`, timestamp: '', startTimeSeconds: i * 4.8, text: `這是一段模擬的會議發言內容，第 ${i} 句。` })),
+  })));
+  await page.reload();
+  const started = Date.now();
+  await page.getByRole('button', { name: '打開' }).click();
+  await expect(page.locator('textarea')).toHaveCount(6000, { timeout: 60_000 });
+  // 逐一量測文字框高度時約 29 秒，集中成一批後約 2.5 秒；門檻放寬給較慢的 CI 機器
+  expect(Date.now() - started).toBeLessThan(15_000);
+});

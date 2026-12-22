@@ -39,3 +39,7 @@ describe('講者欄空白', () => {
     expect(toPlainText(blank, false)).toBe('只有內容');
   });
 });
+
+it('只有副檔名的檔案（.mp3）不會變成空的檔名', () => {
+  expect(baseFileName('.mp3')).toBe('.mp3');
+});

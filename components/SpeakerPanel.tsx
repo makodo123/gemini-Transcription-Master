@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Users } from 'lucide-react';
+import { isImeKey } from '../utils/ime';
 
 interface SpeakerPanelProps {
   speakers: { name: string; count: number }[];
@@ -18,18 +19,18 @@ const SpeakerRow: React.FC<{ name: string; count: number; onRename: SpeakerPanel
 
   return (
     <li className="flex items-center gap-2">
-      <span className="w-28 shrink-0 truncate text-slate-500" title={name}>{name}</span>
+      <span className="w-28 shrink-0 truncate text-slate-600" title={name}>{name || '（未填）'}</span>
       <span className="text-slate-300">→</span>
       <input
         type="text"
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={apply}
-        onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
-        aria-label={`${name} 的新名稱`}
+        onKeyDown={(e) => { if (e.key === 'Enter' && !isImeKey(e)) e.currentTarget.blur(); }}
+        aria-label={`${name || '未填講者'} 的新名稱`}
         className="flex-grow min-w-0 px-2 py-1 border border-slate-200 rounded focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100 focus:outline-none"
       />
-      <span className="shrink-0 text-xs text-slate-400">{count} 句</span>
+      <span className="shrink-0 text-xs text-slate-600">{count} 句</span>
     </li>
   );
 };
@@ -43,7 +44,7 @@ const SpeakerPanel: React.FC<SpeakerPanelProps> = ({ speakers, onRename }) => (
       <Users className="w-4 h-4 text-indigo-600" />
       重新命名講者
     </h4>
-    <p className="text-xs text-slate-500 mb-3">
+    <p className="text-xs text-slate-600 mb-3">
       輸入新名稱後按 Enter，所有同名的句子會一起改。改成已有的名稱會合併成同一位講者。每 5 分鐘一段的講者是分別判斷的，不同段落的「講者 1」不一定是同一人，改完請抽查；整段的兩人對調時，按那段開頭的「對調這段的講者」。
     </p>
     <ul className="space-y-2">

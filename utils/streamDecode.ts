@@ -560,7 +560,8 @@ export const scanMp4 = async (file: File): Promise<FrameTable | null> => {
     // 音框大小
     const fixedSize = view.getUint32(stsz.payload + 4);
     const count = view.getUint32(stsz.payload + 8);
-    if (count === 0) return null;
+    // 每個音框至少 1 位元組；數量比檔案還大代表檔案壞了，照著配置會用光記憶體
+    if (count === 0 || count > file.size) return null;
     const sizes = Array.from({ length: count }, (_, i) => fixedSize || view.getUint32(stsz.payload + 12 + i * 4));
 
     // chunk 起點

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { saveProgress, loadProgress, peekProgress, clearProgress } from '../../utils/progressStorage';
+import { saveProgress, loadProgress, peekProgress, clearProgress, updateProgressTranscripts } from '../../utils/progressStorage';
 import { saveSpeedHistory, loadSpeedHistory } from '../../utils/speedHistory';
 import { TranscriptSegment } from '../../types';
 
@@ -103,5 +103,29 @@ describe('progressStorage 講者名單與壞掉的資料', () => {
     localStorage.setItem('transcription_progress', JSON.stringify(value));
     expect(loadProgress('a.mp3', 1)).toBeNull();
     expect(peekProgress()).toBeNull();
+  });
+});
+
+describe('progressStorage 修改同步與寫入失敗', () => {
+  afterEach(() => { vi.restoreAllMocks(); clearProgress(); });
+
+  it('只更新逐字稿，已完成的段落與講者名單不變；別的檔案或沒有進度時不做事', () => {
+    saveProgress('a.mp3', 1, segments, [0, 2], 5, [{ name: '王', role: '' }]);
+    updateProgressTranscripts('a.mp3', 1, [{ ...segments[0], text: '改過' }]);
+    expect(loadProgress('a.mp3', 1)).toMatchObject({ completedChunks: [0, 2], totalChunks: 5, speakers: [{ name: '王', role: '' }], transcripts: [{ text: '改過' }] });
+    updateProgressTranscripts('b.mp3', 1, []);
+    expect(loadProgress('a.mp3', 1)!.transcripts).toHaveLength(1);
+    clearProgress();
+    updateProgressTranscripts('a.mp3', 1, segments);
+    expect(peekProgress()).toBeNull();
+  });
+
+  it('localStorage 寫不進去時留在記憶體，這次打開期間仍可續傳', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('full', 'QuotaExceededError'); });
+    saveProgress('a.mp3', 1, segments, [0], 3);
+    expect(loadProgress('a.mp3', 1)!.completedChunks).toEqual([0]);
+    clearProgress();
+    expect(loadProgress('a.mp3', 1)).toBeNull();
   });
 });

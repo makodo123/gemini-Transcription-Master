@@ -13,7 +13,7 @@ vi.mock('@google/genai', () => ({
 
 const {
   transcribeChunk, requestLog, getActiveModel, resetModelSelection, pickFallbackModel, thinkingConfigFor, validateApiKey, MODEL_NAME,
-  buildTranscriptionPrompt, cleanSpeakerHints, OTHER_SPEAKER, MODEL_CHOICES, setPreferredModel, getPreferredModel,
+  buildTranscriptionPrompt, cleanSpeakerHints, OTHER_SPEAKER, MODEL_CHOICES, setPreferredModel, getPreferredModel, REQUEST_TIMEOUT_MS,
 } = await import('../../services/geminiService');
 const { parseGeminiError, ErrorType } = await import('../../utils/errorHandling');
 
@@ -43,15 +43,49 @@ describe('transcribeChunk', () => {
       { speaker: '講者 1', timestamp: '???', text: '丙' },
     ]));
     const segments = await transcribeChunk(audio, 'key', 1, 300);
-    expect(segments.map(s => s.startTimeSeconds)).toEqual([365, 390, 300]);
+    expect(segments.map(s => s.startTimeSeconds)).toEqual([365, 390, 390]);
     expect(segments.map(s => s.text)).toEqual(['甲', '乙', '丙']);
   });
 
-  it('把停止訊號傳給 SDK', async () => {
-    generateContent.mockResolvedValue(reply([]));
+  it('停止時中斷進行中的請求', async () => {
+    let sent: AbortSignal | undefined;
+    generateContent.mockImplementation(({ config }) => { sent = config.abortSignal; return new Promise((_, reject) => sent!.addEventListener('abort', () => reject(new Error('aborted')))); });
     const controller = new AbortController();
-    await transcribeChunk(audio, 'key', 0, 0, { signal: controller.signal });
-    expect(generateContent.mock.calls[0][0].config.abortSignal).toBe(controller.signal);
+    const result = transcribeChunk(audio, 'key', 0, 0, { signal: controller.signal });
+    const rejected = expect(result).rejects.toThrow('aborted');
+    await vi.waitFor(() => expect(sent).toBeDefined());
+    controller.abort();
+    await rejected;
+    expect(sent!.aborted).toBe(true);
+    expect(generateContent).toHaveBeenCalledTimes(1);
+  });
+
+  it('請求一直沒有回應：逾時後中斷連線並重試', async () => {
+    const signals: AbortSignal[] = [];
+    generateContent.mockImplementationOnce(({ config }) => { signals.push(config.abortSignal); return new Promise(() => {}); });
+    generateContent.mockResolvedValueOnce(reply([{ speaker: 'A', timestamp: '00:01', text: '第二次成功' }]));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const result = transcribeChunk(audio, 'key', 0, 0, { maxRetries: 1, retryDelay: 1 });
+    while (generateContent.mock.calls.length === 0) await new Promise(resolve => setImmediate(resolve));
+    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS + 10);
+    expect((await result)[0].text).toBe('第二次成功');
+    expect(signals[0].aborted).toBe(true);
+  });
+
+  it('時間看不懂的句子不丟掉：沿用前一句的時間；開頭的用後一句的；全部看不懂放在這段開頭', async () => {
+    const times = async (stamps: unknown[]) => {
+      generateContent.mockResolvedValueOnce(reply(stamps.map(timestamp => ({ speaker: 'A', timestamp, text: 'x' }))));
+      return (await transcribeChunk(audio, 'key', 1, 290, { ownStart: 300 })).map(s => s.startTimeSeconds);
+    };
+    expect(await times(['01:00', '???', '02:00'])).toEqual([350, 350, 410]);
+    expect(await times(['???', '01:00'])).toEqual([350, 350]);
+    expect(await times(['???', undefined])).toEqual([300, 300]);
+  });
+
+  it('欄位缺漏：沒有講者當成空白，沒有文字的略過，不會讓後面的功能壞掉', async () => {
+    generateContent.mockResolvedValue(reply([{ timestamp: '00:01', text: '沒有講者' }, { speaker: 'A', timestamp: '00:02' }, { speaker: 'A', timestamp: '00:03', text: '  ' }, null as never]));
+    const segments = await transcribeChunk(audio, 'key', 0, 0);
+    expect(segments.map(s => [s.speaker, s.text])).toEqual([['', '沒有講者']]);
   });
 
   it('可重試的錯誤會重試，最後一次仍失敗才拋出', async () => {

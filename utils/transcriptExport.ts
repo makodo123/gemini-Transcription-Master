@@ -14,7 +14,8 @@ export const toPlainText = (segments: TranscriptSegment[], includeTimestamps: bo
 export const baseFileName = (fileName: string | undefined): string => {
   if (!fileName) return 'transcript';
   const lastDot = fileName.lastIndexOf('.');
-  return lastDot === -1 ? fileName : fileName.substring(0, lastDot);
+  // 「.mp3」這種只有副檔名的檔案，去掉後會變成空的檔名
+  return lastDot <= 0 ? fileName : fileName.substring(0, lastDot);
 };
 
 /** 讓瀏覽器下載一個 UTF-8 文字檔 */
@@ -24,5 +25,6 @@ export const downloadText = (fileName: string, content: string): void => {
   a.href = url;
   a.download = fileName;
   a.click();
-  URL.revokeObjectURL(url);
+  // 馬上釋放的話，有些瀏覽器還沒開始下載就讀不到內容
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
 };

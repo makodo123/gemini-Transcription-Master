@@ -17,8 +17,27 @@ interface SavedProgress {
 const STORAGE_KEY = 'transcription_progress';
 const MAX_AGE_MS = 24 * 60 * 60 * 1000; // 24 hours
 
+// localStorage 寫不進去（空間滿了、被瀏覽器封鎖）時留在記憶體，至少這次打開期間停止後還能續傳
+let unsaved: SavedProgress | null = null;
+
+const write = (progress: SavedProgress): void => {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(progress));
+    unsaved = null;
+  } catch (error) {
+    console.error('Failed to save progress:', error);
+    unsaved = progress;
+  }
+};
+
+const read = (): SavedProgress | null => {
+  if (unsaved) return unsaved;
+  const saved = localStorage.getItem(STORAGE_KEY);
+  return saved ? JSON.parse(saved) : null;
+};
+
 /**
- * 保存转录进度到 localStorage
+ * 保存轉錄進度
  */
 export const saveProgress = (
   fileName: string,
@@ -28,48 +47,55 @@ export const saveProgress = (
   totalChunks: number,
   speakers: SpeakerHint[] = []
 ): void => {
-  try {
-    const progress: SavedProgress = {
-      fileName,
-      fileSize,
-      transcripts,
-      processedChunks: completedChunks.length,
-      completedChunks,
-      totalChunks,
-      timestamp: Date.now(),
-      speakers,
-    };
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(progress));
-  } catch (error) {
-    console.error('Failed to save progress:', error);
-  }
+  write({
+    fileName,
+    fileSize,
+    transcripts,
+    processedChunks: completedChunks.length,
+    completedChunks,
+    totalChunks,
+    timestamp: Date.now(),
+    speakers,
+  });
 };
 
 /**
- * 从 localStorage 恢复转录进度
+ * 使用者在停止、暫停或有段落失敗時改了逐字稿：同步到這個檔案的進度，續傳時才不會蓋掉修改。
+ * 沒有這個檔案的進度（例如已全部完成）就不做事。
+ */
+export const updateProgressTranscripts = (fileName: string, fileSize: number, transcripts: TranscriptSegment[]): void => {
+  const progress = loadProgress(fileName, fileSize);
+  if (progress) write({ ...progress, transcripts, timestamp: Date.now() });
+};
+
+/**
+ * 讀回這個檔案的轉錄進度
  */
 export const loadProgress = (
   fileName: string,
   fileSize: number
 ): SavedProgress | null => {
   try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (!saved) return null;
+    const progress = read();
+    if (!progress) {
+      // 內容是 null 之類的壞資料也清掉
+      if (localStorage.getItem(STORAGE_KEY) !== null) clearProgress();
+      return null;
+    }
 
-    const progress: SavedProgress = JSON.parse(saved);
     // 格式壞掉的進度無法續傳，直接清掉
-    if (!progress || !validSegments(progress.transcripts) || !Number.isInteger(progress.totalChunks)
+    if (!validSegments(progress.transcripts) || !Number.isInteger(progress.totalChunks)
       || typeof progress.timestamp !== 'number') {
       clearProgress();
       return null;
     }
 
-    // 检查是否是同一个文件
+    // 檢查是不是同一個檔案
     if (progress.fileName !== fileName || progress.fileSize !== fileSize) {
       return null;
     }
 
-    // 检查是否过期
+    // 檢查是否過期
     if (Date.now() - progress.timestamp > MAX_AGE_MS) {
       clearProgress();
       return null;
@@ -93,9 +119,7 @@ export const loadProgress = (
  */
 export const peekProgress = (): Pick<SavedProgress, 'fileName' | 'fileSize' | 'processedChunks' | 'totalChunks'> | null => {
   try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (!saved) return null;
-    const progress: SavedProgress | null = JSON.parse(saved);
+    const progress = read();
     return progress ? loadProgress(progress.fileName, progress.fileSize) : null;
   } catch (error) {
     console.error('Failed to read progress:', error);
@@ -104,9 +128,10 @@ export const peekProgress = (): Pick<SavedProgress, 'fileName' | 'fileSize' | 'p
 };
 
 /**
- * 清除保存的进度
+ * 清除保存的進度
  */
 export const clearProgress = (): void => {
+  unsaved = null;
   try {
     localStorage.removeItem(STORAGE_KEY);
   } catch (error) {

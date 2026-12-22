@@ -118,3 +118,31 @@ describe('額度用完的說明', () => {
     expect(quotaAdvice(daily) + quotaAdvice(perMinute)).not.toContain('換一組');
   });
 });
+
+describe('各瀏覽器的斷線訊息', () => {
+  it.each(['Failed to fetch', 'NetworkError when attempting to fetch resource.', 'Load failed'])('%s：是網路問題，可以重試', message => {
+    const e = parseGeminiError(new TypeError(message));
+    expect(e.type).toBe(ErrorType.NETWORK_ERROR);
+    expect(e.retryable).toBe(true);
+  });
+});
+
+describe('權限、地區與付費限制', () => {
+  it.each([
+    [apiError(401, 'Request had invalid authentication credentials.', 'UNAUTHENTICATED'), ErrorType.INVALID_API_KEY, '無效或已過期'],
+    [apiError(403, 'Requests from referer https://example.com/ are blocked.', 'PERMISSION_DENIED'), ErrorType.INVALID_API_KEY, '沒有使用權限'],
+    [apiError(400, 'User location is not supported for the API use.', 'FAILED_PRECONDITION'), ErrorType.ACCESS_DENIED, '地區'],
+    [apiError(402, 'Prepay credits are depleted.', 'PAYMENT_REQUIRED'), ErrorType.ACCESS_DENIED, '付費額度'],
+  ])('%s', (error, type, text) => {
+    const e = parseGeminiError(error);
+    expect(e.type).toBe(type);
+    expect(e.userMessage).toContain(text);
+    expect(e.retryable).toBe(false);
+  });
+
+  it('其他 4xx 不重試，5xx 與不明錯誤才重試', () => {
+    expect(parseGeminiError(apiError(400, 'Bad', 'INVALID_ARGUMENT')).retryable).toBe(false);
+    expect(parseGeminiError(apiError(408, 'Slow', 'X')).retryable).toBe(true);
+    expect(parseGeminiError(new Error('something odd')).retryable).toBe(true);
+  });
+});

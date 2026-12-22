@@ -60,7 +60,7 @@ const SpeakerHintsEditor: React.FC<SpeakerHintsEditorProps> = ({ hints, disabled
         </div>
       )}
       {applyNextTime && (
-        <p className="mb-3 text-xs text-slate-500">
+        <p className="mb-3 text-xs text-slate-600">
           改了名單會在下次轉錄時套用，不會改到目前的逐字稿；要改目前的名字，請用下方逐字稿的「重新命名講者」。
         </p>
       )}
@@ -87,13 +87,16 @@ const SpeakerHintsEditor: React.FC<SpeakerHintsEditorProps> = ({ hints, disabled
               type="button"
               onClick={() => onChange(rows.filter((_, j) => j !== i))}
               aria-label={`移除第 ${i + 1} 位講者`}
-              className="p-1 rounded text-slate-400 hover:text-red-600 hover:bg-red-50"
+              className="p-1.5 rounded text-slate-500 hover:text-red-600 hover:bg-red-50"
             >
               <X className="w-4 h-4" />
             </button>
           </li>
         ))}
       </ul>
+      {rows.some(h => h.role.trim() && !h.name.trim()) && (
+        <p className="mt-2 text-xs text-amber-800">有一列只填了角色、沒填名字，轉錄時不會用到；請補上名字。</p>
+      )}
       <button
         type="button"
         onClick={() => onChange([...rows, { name: '', role: '' }])}

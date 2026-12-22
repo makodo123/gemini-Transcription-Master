@@ -1,8 +1,13 @@
 import { TranscriptSegment } from '../types';
 
-/** 只留開始時間落在這段負責範圍內的句子；重疊部分的句子由相鄰那段負責 */
-export const keepOwnedSegments = (segments: TranscriptSegment[], ownStart: number, ownEnd: number): TranscriptSegment[] =>
-  segments.filter(s => s.startTimeSeconds >= ownStart && s.startTimeSeconds < ownEnd);
+/**
+ * 只留開始時間落在這段負責範圍內的句子；重疊部分的句子由相鄰那段負責。
+ * 時間超過送出的音訊長度，代表模型標錯時間（相鄰那段也不會有這一句），移到這段結尾，不能丟掉。
+ */
+export const keepOwnedSegments = (segments: TranscriptSegment[], ownStart: number, ownEnd: number, audioEnd = Infinity): TranscriptSegment[] =>
+  segments
+    .map(s => (s.startTimeSeconds > audioEnd ? { ...s, startTimeSeconds: Math.max(ownStart, Math.min(ownEnd, audioEnd) - 1) } : s))
+    .filter(s => s.startTimeSeconds >= ownStart && s.startTimeSeconds < ownEnd);
 
 // 切點前後幾秒內的句子才檢查重複（模型標的時間可能差一兩秒，同一句會被兩段各留一次）
 const BOUNDARY_WINDOW_SECONDS = 4;

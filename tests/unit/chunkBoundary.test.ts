@@ -46,3 +46,17 @@ describe('removeBoundaryDuplicates', () => {
     expect(result).toHaveLength(3);
   });
 });
+
+describe('時間超過送出的音訊長度', () => {
+  const at = (startTimeSeconds: number) => ({ speaker: 'A', timestamp: '', startTimeSeconds, text: String(startTimeSeconds) });
+
+  it('模型標錯時間的句子移到這段結尾，不丟掉；重疊部分的仍歸下一段', () => {
+    // 第 2 段：負責 300–600 秒，送出 290–610 秒
+    const kept = keepOwnedSegments([at(310), at(605), at(740)], 300, 600, 610);
+    expect(kept.map(s => [s.text, s.startTimeSeconds])).toEqual([['310', 310], ['740', 599]]);
+  });
+
+  it('最後一段也不會超過音檔結尾', () => {
+    expect(keepOwnedSegments([at(700)], 600, Infinity, 660).map(s => s.startTimeSeconds)).toEqual([659]);
+  });
+});

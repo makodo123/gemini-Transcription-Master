@@ -105,7 +105,7 @@ const UploadCard: React.FC<UploadCardProps> = ({
          role="button"
          tabIndex={isBusy ? -1 : 0}
          aria-disabled={isBusy}
-         aria-label={file ? `已選擇 ${file.name}，按下可換成其他音檔` : '選擇音檔'}
+         aria-describedby="upload-action"
          onClick={() => !isBusy && fileInputRef.current?.click()}
          onKeyDown={(e) => {
            if (isBusy || (e.key !== 'Enter' && e.key !== ' ')) return;
@@ -140,13 +140,13 @@ const UploadCard: React.FC<UploadCardProps> = ({
          {file ? (
            <div className="text-indigo-700 font-medium flex flex-col items-center">
              <FileAudio className="w-10 h-10 mb-2" />
-             {file.name}
-             <span className="text-xs text-indigo-500 mt-1">
+             <span className="max-w-full break-all">{file.name}</span>
+             <span className="text-xs text-indigo-700 mt-1">
                {(file.size / 1024 / 1024).toFixed(1)} MB
                {fileDuration !== null && fileEstimate && <>・長度 {formatTime(fileDuration)}・會分成 {fileEstimate.chunks} 段</>}
              </span>
              {fileEstimate && (
-               <span className="text-xs text-slate-500 font-normal mt-1">
+               <span className="text-xs text-slate-600 font-normal mt-1">
                  {fileEstimate.seconds === null
                    ? '第一次用這個模型轉錄完成後，這裡會依您的轉錄速度顯示預估時間'
                    : `預估需要${fileEstimate.seconds < 60 ? '不到 1 分鐘' : `約 ${Math.round(fileEstimate.seconds / 60)} 分鐘`}（依您上次用這個模型的轉錄速度估算）`}
@@ -157,10 +157,12 @@ const UploadCard: React.FC<UploadCardProps> = ({
            <div className="text-slate-500 flex flex-col items-center">
              <Upload className="w-10 h-10 mb-2 text-slate-300" />
              <span>點擊選擇，或把音檔、影片拖曳到這裡</span>
-             <span className="text-xs text-slate-400 mt-1">支援 MP3、M4A、WAV，以及 MP4、MOV 影片的聲音</span>
+             <span className="text-xs text-slate-500 mt-1">支援 MP3、M4A、WAV，以及 MP4、MOV 影片的聲音</span>
            </div>
          )}
        </div>
+
+       <span id="upload-action" className="sr-only">{file ? '已選擇音檔，按下可換成其他音檔' : '按下可選擇音檔'}</span>
 
        {fileError && (
          <p role="alert" className="mt-3 text-sm text-red-600 flex items-start gap-1.5">
@@ -184,11 +186,16 @@ const UploadCard: React.FC<UploadCardProps> = ({
          音訊會在您的瀏覽器中切成每 {CHUNK_DURATION / 60} 分鐘一段，直接傳送給 Google Gemini 轉錄。使用免費方案的 API Key 時，Google 可能會用送出的內容改進產品；內容涉及機密請改用付費方案的 API Key。
        </p>
 
-       <div className="mt-6 flex justify-end gap-3">
+       {/* 按鈕不能按時說明原因；手機上「使用步驟」在下方，不一定看得到 */}
+       {file && !canStart && !isBusy && (
+         <p className="mt-6 -mb-3 text-sm text-right text-amber-800">請先按右上角的「設定 API Key」，才能開始轉錄。</p>
+       )}
+
+       <div className="mt-6 flex flex-wrap justify-end gap-3">
           {isBusy ? (
             <button
               onClick={singleClick(onStop)}
-              className="px-6 py-2.5 bg-red-500 hover:bg-red-600 text-white rounded-lg font-medium flex items-center gap-2 transition-colors shadow-sm"
+              className="px-6 py-2.5 bg-red-600 hover:bg-red-700 text-white rounded-lg font-medium flex items-center gap-2 transition-colors shadow-sm"
             >
               <StopCircle className="w-5 h-5" />
               停止轉錄
@@ -199,7 +206,7 @@ const UploadCard: React.FC<UploadCardProps> = ({
                 <button
                   onClick={singleClick(onRetryFailed)}
                   disabled={!canStart}
-                  className="px-6 py-2.5 bg-amber-500 hover:bg-amber-600 disabled:bg-slate-300 disabled:cursor-not-allowed text-white rounded-lg font-medium flex items-center gap-2 transition-colors shadow-sm"
+                  className="px-6 py-2.5 bg-amber-700 hover:bg-amber-800 disabled:bg-slate-300 disabled:cursor-not-allowed text-white rounded-lg font-medium flex items-center gap-2 transition-colors shadow-sm"
                 >
                   重試失敗的 {failedCount} 段
                   <RefreshCw className="w-4 h-4" />

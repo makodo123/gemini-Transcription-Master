@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useMemo } from 'react';
+import { useState, useRef, useEffect, useMemo } from 'react';
 import { getChunkCountForDuration, getAudioDuration, generateSrtContent, isMediaFile } from './utils/audioUtils';
 import { AppStatus, TranscriptSegment, SpeakerHint } from './types';
 import ApiKeyModal from './components/ApiKeyModal';
@@ -14,12 +14,13 @@ import { toPlainText, baseFileName, downloadText } from './utils/transcriptExpor
 import { saveLastTranscript, loadLastTranscript, clearLastTranscript } from './utils/transcriptStore';
 import { loadSpeakerHints, saveSpeakerHints } from './utils/speakerHints';
 import { loadModelChoice, saveModelChoice } from './utils/modelChoice';
+import { loadApiKey, saveApiKey, clearApiKey } from './utils/apiKeyStorage';
 import { CHUNK_DURATION, MAX_CONCURRENCY } from './constants';
 
 const REPO_URL = 'https://github.com/makodo123/gemini-Transcription-Master';
 
 function App() {
-  const [apiKey, setApiKey] = useState<string>('');
+  const [apiKey, setApiKey] = useState(loadApiKey);
   const [isKeyModalOpen, setKeyModalOpen] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   // 選檔後讀到的音檔長度（秒）；讀不到時為 null
@@ -71,24 +72,16 @@ function App() {
   const showTranscriptPanel = transcripts.length > 0 || !!transcription.lastUndo;
   const pendingMatchesFile = !!(pendingProgress && file && pendingProgress.fileName === file.name && pendingProgress.fileSize === file.size);
 
-  // Load API Key from local storage
-  useEffect(() => {
-    const storedKey = localStorage.getItem('gemini_api_key');
-    if (storedKey) {
-      setApiKey(storedKey);
-    }
-  }, []);
-
   const handleSaveKey = (key: string) => {
     // 換了 API Key，可用的模型可能不同，重新從預設模型開始
     if (key !== apiKey) resetModelSelection();
     setApiKey(key);
-    localStorage.setItem('gemini_api_key', key);
+    saveApiKey(key);
   };
 
   const handleClearKey = () => {
     setApiKey('');
-    localStorage.removeItem('gemini_api_key');
+    clearApiKey();
   };
 
   // 檔案沒拖進上傳區就放開時，瀏覽器預設會直接開啟該檔案、離開本頁，先擋掉
@@ -144,6 +137,7 @@ function App() {
     transcription.restore(savedTranscript.transcripts);
     setRestoredFrom({ fileName: savedTranscript.fileName, fileSize: savedTranscript.fileSize });
     setFile(null);
+    selectedFileRef.current = null;
     setFileDuration(null);
     setExportedTranscripts(null);
     setSavedTranscript(null);
@@ -212,6 +206,11 @@ function App() {
     : pendingMatchesFile ? '繼續轉錄' : '開始轉錄';
 
   const handleStart = () => {
+    // 進度只保存一份：開始轉錄這個檔案，另一個檔案未完成的進度就會被取代
+    if (pendingProgress && !pendingMatchesFile && !window.confirm(
+      `開始轉錄這個檔案，會捨棄「${pendingProgress.fileName}」未完成的轉錄（已完成 ${pendingProgress.processedChunks} / ${pendingProgress.totalChunks} 段）。\n\n` +
+      '想保留的話，請先按「取消」，選回那個檔案把它轉完。確定要開始嗎？'
+    )) return;
     setHintsFromBefore(false);
     if (startLabel !== '重新轉錄') {
       transcription.start('start');
@@ -232,6 +231,14 @@ function App() {
     setExportedTranscripts(transcripts);
   };
 
+  const noticeTimerRef = useRef<number | undefined>(undefined);
+  const showCopyNotice = (notice: string) => {
+    // 連續按時，前一次的計時器不能提早清掉新的提示
+    window.clearTimeout(noticeTimerRef.current);
+    setCopyNotice(notice);
+    noticeTimerRef.current = window.setTimeout(() => setCopyNotice(null), 2500);
+  };
+
   const copyAll = async () => {
     const text = toPlainText(exportable(), includeTimestamps);
     try {
@@ -245,14 +252,12 @@ function App() {
       const copied = document.execCommand('copy');
       area.remove();
       if (!copied) {
-        setCopyNotice('無法複製，請改用「下載 TXT」');
-        setTimeout(() => setCopyNotice(null), 3000);
+        showCopyNotice('無法複製，請改用「下載 TXT」');
         return;
       }
     }
     setExportedTranscripts(transcripts);
-    setCopyNotice(failedCount > 0 ? `已複製（略過 ${failedCount} 段轉錄失敗）` : '已複製');
-    setTimeout(() => setCopyNotice(null), 2500);
+    showCopyNotice(failedCount > 0 ? `已複製（略過 ${failedCount} 段轉錄失敗）` : '已複製');
   };
 
   return (
@@ -275,7 +280,7 @@ function App() {
           <div className="p-4 rounded-xl bg-indigo-50 border border-indigo-200 text-sm text-indigo-900 flex flex-wrap items-center gap-x-4 gap-y-2">
             <p className="flex-grow">
               找到上次的逐字稿：<span className="font-medium break-all">{savedTranscript.fileName}</span>
-              （{new Date(savedTranscript.savedAt).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}，共 {savedTranscript.transcripts.length} 句）。打開後再選同一個音檔，就能邊聽邊校對。逐字稿只存在這台裝置的瀏覽器，7 天後自動刪除。
+              （{new Date(savedTranscript.savedAt).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}，共 {savedTranscript.transcripts.length} 句）。打開後再選同一個音檔，就能邊聽邊校對。逐字稿只存在這台裝置的瀏覽器，7 天後自動刪除；只保留最近一份，轉錄其他檔案後會被取代。
             </p>
             <div className="flex gap-2">
               <button onClick={openSavedTranscript} className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-medium">打開</button>

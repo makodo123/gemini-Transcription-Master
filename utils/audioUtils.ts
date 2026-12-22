@@ -15,14 +15,17 @@ interface DecodeOptions {
  * 先嘗試分段解碼（峰值記憶體不隨檔案長度暴增），格式或瀏覽器不支援時改用整檔解碼。
  */
 export const decodeAudio = async (file: File, options: DecodeOptions = {}): Promise<Int16Array> => {
+  let pcm: Int16Array | null = null;
   try {
-    const pcm = await decodeStreaming(file, { outputRate: TRANSCRIBE_SAMPLE_RATE, ...options });
-    if (pcm) return pcm;
+    pcm = await decodeStreaming(file, { outputRate: TRANSCRIBE_SAMPLE_RATE, ...options });
   } catch (error) {
     if (options.signal?.aborted) throw error;
     console.warn('Streaming decode failed, falling back to decodeAudioData:', error);
   }
-  return decodeWholeFile(file);
+  pcm ??= await decodeWholeFile(file);
+  // 只有檔頭、沒有聲音內容（例如錄音中斷）：不要送空的音訊給 Gemini
+  if (pcm.length === 0) throw new Error('Audio has no samples');
+  return pcm;
 };
 
 /**

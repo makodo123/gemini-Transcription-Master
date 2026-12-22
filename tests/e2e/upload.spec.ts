@@ -20,7 +20,7 @@ test.describe('選擇音檔', () => {
       dt.items.add(new File([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], 'dropped.wav', { type: 'audio/wav' }));
       return dt;
     }, bytes);
-    const zone = page.getByRole('button', { name: '選擇音檔' });
+    const zone = page.getByRole('button', { name: /點擊選擇，或把音檔/ });
     await zone.dispatchEvent('dragover', { dataTransfer });
     await zone.dispatchEvent('drop', { dataTransfer });
     await expect(page.getByText('dropped.wav')).toBeVisible();
@@ -32,7 +32,7 @@ test.describe('選擇音檔', () => {
 
   test('可以只用鍵盤選檔', async ({ page, openApp }) => {
     await openApp();
-    await page.getByRole('button', { name: '選擇音檔' }).focus();
+    await page.getByRole('button', { name: /點擊選擇，或把音檔/ }).focus();
     const chooser = page.waitForEvent('filechooser');
     await sleep(300); // 等 Playwright 開始攔截檔案選擇視窗
     await page.keyboard.press('Enter');

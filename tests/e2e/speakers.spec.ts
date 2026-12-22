@@ -62,7 +62,7 @@ test.describe('對調這段的講者', () => {
     await transcribe(page);
     expect(await speakers(page)).toEqual(['講者 1', '講者 2', '講者 2', '講者 1', '講者 1', '講者 2']);
 
-    await page.getByRole('button', { name: '對調 05:00 起這段的講者' }).click();
+    await page.getByRole('button', { name: '對調這段的講者（05:00 起）' }).click();
     expect(await speakers(page)).toEqual(['講者 1', '講者 2', '講者 1', '講者 2', '講者 1', '講者 2']);
     await expect(page.getByRole('status')).toContainText('已對調 05:00 起這段的「講者 2」和「講者 1」（2 句）');
 
@@ -79,7 +79,7 @@ test.describe('對調這段的講者', () => {
     ];
     await openApp();
     await transcribe(page);
-    await page.getByRole('button', { name: '對調 00:00 起這段的講者' }).click();
+    await page.getByRole('button', { name: '對調這段的講者（00:00 起）' }).click();
     await expect(page.getByLabel('要對調的第一位講者')).toHaveValue('A');
     await page.getByLabel('要對調的第二位講者').selectOption('C');
     await page.getByRole('button', { name: '對調', exact: true }).click();
@@ -91,6 +91,6 @@ test.describe('對調這段的講者', () => {
     await openApp();
     await transcribe(page); // 每段都只有「講者 1」
     await expect(page.getByText('05:00 起')).toBeVisible();
-    await expect(page.getByRole('button', { name: /對調 .* 起這段的講者/ })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /對調這段的講者/ })).toHaveCount(0);
   });
 });

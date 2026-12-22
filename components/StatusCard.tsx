@@ -50,7 +50,7 @@ const StatusCard: React.FC<StatusCardProps> = ({
              { done: hasFile, label: '選擇或拖曳音檔' },
              { done: false, label: '按「開始轉錄」' },
            ].map((step, i) => (
-             <li key={i} className={`flex items-center gap-2 ${step.done ? 'text-slate-400 line-through' : 'text-slate-700'}`}>
+             <li key={i} className={`flex items-center gap-2 ${step.done ? 'text-slate-500 line-through' : 'text-slate-700'}`}>
                {step.done
                  ? <CheckCircle2 className="w-4 h-4 text-green-500 shrink-0" />
                  : <Circle className="w-4 h-4 text-slate-300 shrink-0" />}
@@ -73,11 +73,19 @@ const StatusCard: React.FC<StatusCardProps> = ({
               // 自己按停止不是錯誤，用灰色；出錯暫停才用紅色
               <div className={`w-2 h-2 rounded-full shrink-0 ${status === AppStatus.STOPPED ? 'bg-slate-400' : 'bg-red-500'}`} />
             )}
-            {stats.currentAction || '準備中…'}
+            {/* 進行中每秒都在變，不逐次朗讀；停止、完成、出錯時讀一次 */}
+            <span aria-live={isBusy ? 'off' : 'polite'}>{stats.currentAction || '準備中…'}</span>
          </div>
          {stats.note && <p className="text-sm text-slate-600 mb-2">{stats.note}</p>}
          {stats.totalChunks > 0 && (
-           <div className="w-full bg-slate-100 rounded-full h-2 mt-2">
+           <div
+             role="progressbar"
+             aria-label="轉錄進度"
+             aria-valuemin={0}
+             aria-valuemax={stats.totalChunks}
+             aria-valuenow={stats.processedChunks}
+             className="w-full bg-slate-100 rounded-full h-2 mt-2"
+           >
              <div
                className="bg-indigo-600 h-2 rounded-full transition-all duration-500"
                style={{ width: `${(stats.processedChunks / stats.totalChunks) * 100}%` }}
@@ -91,7 +99,7 @@ const StatusCard: React.FC<StatusCardProps> = ({
            <div className="mt-3 text-sm text-slate-600">
              <p>{perfReport.summary}</p>
              <details className="mt-2">
-               <summary className="text-xs text-slate-400 cursor-pointer select-none">詳細資訊</summary>
+               <summary className="text-xs text-slate-500 cursor-pointer select-none">詳細資訊</summary>
                <pre className="text-xs text-slate-500 mt-2 whitespace-pre-wrap bg-slate-50 rounded p-2">{perfReport.details}</pre>
              </details>
            </div>

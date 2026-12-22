@@ -3,6 +3,10 @@ import { Clock, User, Play, Trash2 } from 'lucide-react';
 import { TranscriptSegment } from '../types';
 import { formatTime, parseTimeStringToSeconds } from '../utils/audioUtils';
 import AutoResizeTextarea from './AutoResizeTextarea';
+import { isImeKey } from '../utils/ime';
+
+// 超過 100 小時一定是打錯
+const MAX_TIME_SECONDS = 100 * 3600 - 1;
 
 interface TranscriptRowProps {
   segment: TranscriptSegment;
@@ -30,7 +34,7 @@ const TranscriptRow: React.FC<TranscriptRowProps> = ({ segment, index, onUpdate,
           type="button"
           onClick={() => onPlay(segment.startTimeSeconds)}
           aria-label={`從 ${formatTime(segment.startTimeSeconds)} 開始播放`}
-          className="p-1 rounded text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 transition-colors"
+          className="p-1.5 rounded text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 transition-colors"
         >
           <Play className="w-3 h-3 fill-current" />
         </button>
@@ -44,15 +48,17 @@ const TranscriptRow: React.FC<TranscriptRowProps> = ({ segment, index, onUpdate,
           aria-label="開始時間"
           onBlur={(e) => {
             const seconds = parseTimeStringToSeconds(e.target.value);
-            if (seconds !== null) {
+            const current = formatTime(segment.startTimeSeconds);
+            // 只是點進去又離開不算修改（原本的時間可能帶小數，存回去會被當成有改過）
+            if (seconds !== null && seconds <= MAX_TIME_SECONDS && formatTime(seconds) !== current) {
               onUpdate(index, 'startTimeSeconds', seconds);
               e.target.value = formatTime(seconds);
             } else {
-              e.target.value = formatTime(segment.startTimeSeconds); // Revert on fail
+              e.target.value = current; // 沒改、或看不懂的時間：還原
             }
           }}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') {
+            if (e.key === 'Enter' && !isImeKey(e)) {
               e.currentTarget.blur();
             }
           }}
@@ -83,7 +89,7 @@ const TranscriptRow: React.FC<TranscriptRowProps> = ({ segment, index, onUpdate,
             type="button"
             onClick={() => onDelete(index)}
             aria-label="刪除這一句"
-            className="ml-auto p-1 rounded text-slate-300 hover:text-red-600 hover:bg-red-50 transition-colors"
+            className="ml-auto p-1.5 rounded text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors"
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>
