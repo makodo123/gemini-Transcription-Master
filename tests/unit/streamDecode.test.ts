@@ -108,6 +108,13 @@ describe('decodeStreaming：WAV 直接分段讀取', () => {
     expect(typeof (globalThis as { AudioDecoder?: unknown }).AudioDecoder).toBe('undefined');
     expect(await decodeStreaming(fixture('mp3-48k-mono-vbr.mp3'), { outputRate: OUT })).toBeNull();
   });
+
+  it.each([1, 8, 2999, 4_000_000_000])('檔頭的取樣率不合理（%i Hz）：不照著換算長度，否則小檔案會用光記憶體', async rate => {
+    const file = makeWav({ rate: 16000, channels: 1, bits: 8, seconds: 1, sample: () => 0 });
+    const bytes = await file.arrayBuffer();
+    new DataView(bytes).setUint32(24, rate, true);
+    expect(await decodeStreaming(new File([bytes], 'bad.wav'), { outputRate: OUT })).toBeNull();
+  });
 });
 
 /** 音框要首尾相接、都在檔案範圍內 */

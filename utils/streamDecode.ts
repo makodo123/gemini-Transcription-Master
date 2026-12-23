@@ -173,6 +173,10 @@ const fourCC = (bytes: Uint8Array, offset: number): string =>
 // ---------- WAV ----------
 
 const WAV_BLOCK_FRAMES = 1 << 20;
+// 瀏覽器本身支援的取樣率範圍。檔頭亂寫時（例如 1 Hz），幾百 KB 的檔案會被換算成幾十小時的聲音，
+// 用光記憶體、也會切成幾千段浪費額度
+const WAV_MIN_RATE = 3000;
+const WAV_MAX_RATE = 768000;
 
 const decodeWav = async (file: File, options: StreamDecodeOptions): Promise<Int16Array | null> => {
   const head = await readBytes(file, 0, 12);
@@ -205,7 +209,7 @@ const decodeWav = async (file: File, options: StreamDecodeOptions): Promise<Int1
   }
 
   const supported = (format === 1 && [8, 16, 24, 32].includes(bits)) || (format === 3 && bits === 32);
-  if (dataStart < 0 || !supported || channels < 1 || !sampleRate || blockAlign !== channels * (bits / 8)) return null;
+  if (dataStart < 0 || !supported || channels < 1 || sampleRate < WAV_MIN_RATE || sampleRate > WAV_MAX_RATE || blockAlign !== channels * (bits / 8)) return null;
 
   const totalFrames = Math.floor(dataLength / blockAlign);
   const sink = new MonoSink(options.outputRate, (totalFrames * options.outputRate) / sampleRate + 1);
@@ -249,11 +253,14 @@ export interface FrameTable {
 /** 一次從檔案讀取的音框範圍上限 */
 const BATCH_MAX_BYTES = 4 * 1024 * 1024;
 const BATCH_MAX_FRAMES = 2000;
+/** 一個音框最長幾秒（AAC 2048 個樣本、7350 Hz）；檔案宣稱的長度比這還長就是亂寫的，不能照著配置記憶體 */
+const MAX_FRAME_SECONDS = 0.3;
 /** 解碼佇列上限，避免一次塞太多壓縮資料 */
 const MAX_DECODE_QUEUE = 64;
 
 const decodeFrameTable = async (file: File, table: FrameTable, options: StreamDecodeOptions): Promise<Int16Array> => {
-  const sink = new MonoSink(options.outputRate, table.durationSeconds * options.outputRate + options.outputRate);
+  const estimatedSeconds = Math.min(table.durationSeconds, table.offsets.length * MAX_FRAME_SECONDS);
+  const sink = new MonoSink(options.outputRate, (estimatedSeconds + 1) * options.outputRate);
   let decodeError: unknown = null;
   let frameDuration = 0;
 
