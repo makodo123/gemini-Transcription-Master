@@ -58,6 +58,29 @@ describe('用文字接合前後兩段', () => {
     expect(texts(join([[294, HIKING], [303, question], [306, TEAM]], [[294, HIKING], [303, question + TEAM]])).join('')).toBe(HIKING + question + TEAM);
   });
 
+  it('同一句前段只有開頭、後段只有結尾（實際發生過）：接成完整的一句', () => {
+    const start = '昨天的健行路線很長，先從停車場出發，', middle = '沿著溪邊往上走的石頭步道，中途有一座吊橋，', end = '過了橋就是一大片竹林，最後會走到山頂的涼亭。';
+    const result = join([[280, '這條路線好走嗎？', 'B'], [286, start + middle]], [[290, middle.replace('石頭步道', '石頭的步道') + end], [331, '聽起來很漂亮。', 'B']]);
+    expect(texts(result)).toEqual(['這條路線好走嗎？', start + middle.replace('石頭步道', '石頭的步道') + end, '聽起來很漂亮。']);
+    expect(result[1].startTimeSeconds).toBe(286);
+  });
+
+  it('後段第一句帶著前一句的句尾：不重複那幾個字', () => {
+    const result = join(
+      [[285, '這道菜要先把洋蔥切成細絲，再用小火慢慢炒到變成金黃色。'], [294, '懂了嗎？不管用哪種鍋子，都要記得攪拌。']],
+      [[290, '變成金黃色這樣就差不多，懂了嗎？不管用哪種鍋子，都要記得攪拌。'], [299, '接下來換我試試看。']],
+    );
+    expect(texts(result)).toEqual(['這道菜要先把洋蔥切成細絲，再用小火慢慢炒到變成金黃色。', '這樣就差不多，懂了嗎？不管用哪種鍋子，都要記得攪拌。', '接下來換我試試看。']);
+  });
+
+  it('補上另一邊的句子時依時間排，不會排到後面那句的後面', () => {
+    const result = join(
+      [[273, '先把洋蔥切成細絲，再用小火炒到變成金黃色，不管用哪種鍋子都要記得一直攪拌。'], [303, 'OK。', 'B'], [305, '接下來換我動手試試看，謝謝老師。']],
+      [[290, '變成金黃色這樣，看得出來嗎清楚嗎'], [297, 'OK。', 'B'], [298, '接下來換我動手試試看，謝謝老師。']],
+    );
+    expect(texts(result).slice(1)).toEqual(['變成金黃色這樣，看得出來嗎清楚嗎', 'OK。', '接下來換我動手試試看，謝謝老師。']);
+  });
+
   it('只有一邊轉到的句子保留', () => {
     const result = join(
       [[290, '你下班之後喜歡做什麼？'], [293, '這句只有前一段聽到了'], [299, HIKING]],
@@ -77,6 +100,9 @@ describe('用文字接合前後兩段', () => {
     const left: Row[] = [1, 2, 3, 4, 5].map(n => [280 + n * 5, item(n)]), right: Row[] = [3, 4, 5, 6, 7].map(n => [280 + n * 5, item(n)]);
     expect(texts(join(left, right))).toEqual([1, 2, 3, 4, 5, 6, 7].map(item));
     expect(texts(join(left.slice(0, 3), right.slice(2)))).toEqual([1, 2, 3, 5, 6, 7].map(item));
+    // 編號在句首、後面都一樣，而且兩段的編號長度不同
+    const numbered = (n: number): string => `第 ${n} 句，這是一段模擬的會議發言內容。`;
+    expect(texts(join([[298, numbered(478)], [299, numbered(479)]], [[300, numbered(0)], [301, numbered(1)]]))).toEqual([478, 479, 0, 1].map(numbered));
     expect(texts(join([[296, '第三題的答案是乙']], [[301, '第四題的答案是乙']]))).toEqual(['第三題的答案是乙', '第四題的答案是乙']);
   });
 

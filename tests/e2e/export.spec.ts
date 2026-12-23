@@ -27,7 +27,7 @@ test('SRT：依時間排序、每條字幕 1.5–7 秒且不超過下一句', as
 
   const cues = (await download(page, '下載 SRT 字幕')).trim().split('\n\n').map(c => c.split('\n'));
   const spans = cues.map(c => c[1].split(' --> ').map(toSeconds));
-  expect(cues.map(c => Number(c[0]))).toEqual([1, 2, 3, 4, 5, 6]);
+  expect(cues.map(c => Number(c[0]))).toEqual([1, 2, 3, 4, 5, 6, 7, 8]); // 6 句，其中兩句較長，各分成兩條
   spans.forEach(([start, end], i) => {
     expect(end - start).toBeGreaterThanOrEqual(1.5);
     expect(end - start).toBeLessThanOrEqual(7);

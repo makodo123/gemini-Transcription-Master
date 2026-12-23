@@ -68,9 +68,28 @@ describe('generateSrtContent', () => {
     expect(cues[0].text).toBe('內容');
   });
 
-  it('顯示時間依字數估算：短句至少 1.5 秒，長句最多 7 秒', () => {
-    const cues = parseSrt(generateSrtContent([seg(0, '好'), seg(100, '一'.repeat(20)), seg(200, '一'.repeat(100))]));
+  it('顯示時間依字數估算：短句至少 1.5 秒，每條最多 7 秒', () => {
+    const cues = parseSrt(generateSrtContent([seg(0, '好'), seg(100, '一'.repeat(20)), seg(200, '一'.repeat(28))]));
     expect(cues.map(c => c.end - c.start)).toEqual([1.5, 5, 7]);
+  });
+
+  it('連續說很久的一句分成幾條，接續顯示到下一句，內容不增不減，講者只標在第一條', () => {
+    const text = '週末全家先到海邊散步，接著去市場買了一些新鮮的蔬菜跟水果。回家以後每個人動手煮一道菜，因為廚房很小所以花了不少時間，不過端上桌的時候都覺得特別好吃，也聊得很開心。';
+    const cues = parseSrt(generateSrtContent([seg(10, text), seg(28, '了解。')]));
+    const long = cues.slice(0, -1);
+    expect(long.length).toBeGreaterThan(2);
+    expect(long.map(c => c.text).join('')).toBe(`A: ${text}`);
+    long.forEach((c, i) => {
+      expect(c.text.replace('A: ', '').length).toBeLessThanOrEqual(28);
+      expect(c.text).toMatch(/[，。]$/);
+      expect(cues[i + 1].start).toBeCloseTo(c.end, 2);
+    });
+  });
+
+  it('沒有標點的長句直接切；英文切在空白，不會切斷單字', () => {
+    expect(parseSrt(generateSrtContent([seg(0, '一'.repeat(60), '')])).map(c => c.text.length)).toEqual([28, 28, 4]);
+    const words = Array.from({ length: 30 }, (_, i) => `word${i}`).join(' ');
+    expect(parseSrt(generateSrtContent([seg(0, words, '')])).map(c => c.text).join(' ')).toBe(words);
   });
 
   it('不會超過下一句的開始時間', () => {

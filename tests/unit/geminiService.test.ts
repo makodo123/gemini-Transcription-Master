@@ -388,7 +388,7 @@ describe('模型忙碌（503）', () => {
     expect(waits).toEqual(['busy']);
     await drain(work, 4000);
     expect((await work).map(s => s.text)).toEqual(['好']);
-    expect(usedModels()).toEqual(['gemini-3.6-flash', 'gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-3-flash-preview']);
+    expect(usedModels()).toEqual(['gemini-3.6-flash', 'gemini-3.6-flash', 'gemini-3-flash-preview']);
     expect(requestLog.at(-1)).toMatchObject({ ok: true, model: 'gemini-3-flash-preview', switchedFrom: { model: 'gemini-3.6-flash', reason: 'busy' } });
     expect(getActiveModel()).toBe('gemini-3.6-flash');
     expect(waits).toEqual(['busy', null]);

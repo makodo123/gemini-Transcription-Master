@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { saveProgress, loadProgress, listProgress, clearProgress, updateProgressTranscripts, claimProgress } from '../../utils/progressStorage';
-import { saveSpeedHistory, loadSpeedHistory } from '../../utils/speedHistory';
+import { saveSpeedHistory, loadSpeedHistory, estimateRemainingMs } from '../../utils/speedHistory';
 import { TranscriptSegment } from '../../types';
 
 const segments: TranscriptSegment[] = [{ id: 'a', speaker: 'A', timestamp: '00:01', startTimeSeconds: 1, text: '第一段' }];
@@ -67,6 +67,16 @@ describe('progressStorage', () => {
     localStorage.setItem('transcription_progress', '{not json');
     expect(listProgress()).toEqual([]);
     expect(loadProgress('x', 1)).toBeNull();
+  });
+});
+
+describe('estimateRemainingMs', () => {
+  it('同時處理 3 段：第一段完成時，另外兩段算快完成了，不會高估好幾倍', () => {
+    expect(estimateRemainingMs(145_000, [145_000], [145_000, 145_000], 6)).toBeCloseTo(145_000 / 2.8 * 3.2);
+  });
+  it('一次只處理一段：剛開始的那段還沒有進度', () => {
+    expect(estimateRemainingMs(10_000, [10_000], [0], 6)).toBe(50_000);
+    expect(estimateRemainingMs(50_000, [10_000, 10_000, 10_000, 10_000, 10_000], [], 5)).toBe(0);
   });
 });
 

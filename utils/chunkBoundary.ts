@@ -106,10 +106,44 @@ const matchScore = (a: TranscriptSegment, b: TranscriptSegment): number => {
   return same ? common * (1 - apart / 70) : 0;
 };
 
+/** 去掉標點空白後的文字，以及每個字在原文的位置 */
+const indexed = (text: string) => {
+  const at: number[] = [];
+  for (let i = 0; i < text.length; i++) if (normalize(text[i])) at.push(i);
+  return { plain: at.map(i => text[i]).join(''), at };
+};
+
+// 前後幾個字一樣，才算找到同一個位置
+const ANCHOR_LENGTH = 6;
+
+/**
+ * 後一段是從句子中間開始聽的，前一段又在句子講完前就結束：前一段的開頭接上後一段的其餘部分，才是完整的一句。
+ * common 是重疊部分相符的字數。後一段開頭沒有少聽、或接不起來時回傳 null。
+ */
+const joinHalves = (left: string, right: string): { text: string; common: number } | null => {
+  const x = indexed(left), y = indexed(right);
+  // 後一段最前面的字最容易聽錯，往後找幾個字試試
+  for (let j = 0; j <= Math.min(8, y.plain.length - ANCHOR_LENGTH); j++) {
+    const i = x.plain.indexOf(y.plain.slice(j, j + ANCHOR_LENGTH));
+    if (i < 0) continue;
+    if (i <= j) return null;
+    const overlap = x.plain.slice(i);
+    const heard = y.plain.slice(j, j + overlap.length + 5);
+    // 跳過的那幾個字也要看：只有編號不同的句子（唸清單）不是同一句
+    if (!sameNumbers(x.plain.slice(i - j), y.plain.slice(0, j) + heard)) return null;
+    const common = commonLength(overlap, heard);
+    return common >= overlap.length * 0.7 ? { text: left.slice(0, x.at[i]) + right.slice(y.at[j]), common } : null;
+  }
+  return null;
+};
+
 /** 依順序找出兩邊相同的句子，回傳 [a 的位置, b 的位置]，不會交叉 */
 const alignSegments = (a: TranscriptSegment[], b: TranscriptSegment[]): [number, number][] => {
   const best = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
-  const scores = a.map(x => b.map(y => matchScore(x, y)));
+  // 後一段的第一句常常是從中間聽起，前一段的同一句又沒講完：各只有半句，整句比會不像，改看重疊的部分
+  const halvesScore = (x: TranscriptSegment, y: TranscriptSegment) =>
+    Math.abs(x.startTimeSeconds - y.startTimeSeconds) > 35 ? 0 : joinHalves(x.text, y.text)?.common ?? 0;
+  const scores = a.map(x => b.map((y, j) => matchScore(x, y) || (j === 0 ? halvesScore(x, y) : 0)));
   for (let i = a.length - 1; i >= 0; i--) {
     for (let j = b.length - 1; j >= 0; j--) {
       best[i][j] = Math.max(best[i + 1][j], best[i][j + 1], scores[i][j] ? scores[i][j] + best[i + 1][j + 1] : 0);
@@ -137,10 +171,27 @@ const coverage = (segment: TranscriptSegment, others: (TranscriptSegment | undef
 
 const textLength = (segments: TranscriptSegment[]) => segments.reduce((sum, s) => sum + normalize(s.text).length, 0);
 
+/** 後一段的第一句可能帶著再前一句的句尾（例如前一句結束在「…炒到金黃色。」，這句開頭又是「金黃色這樣就好」）：去掉重複的部分 */
+const dropRepeatedStart = (before: TranscriptSegment[], left: string, right: string): string => {
+  const said = normalize(before.map(s => s.text).join('')), own = normalize(left), y = indexed(right);
+  for (let length = Math.min(30, y.plain.length - 1); length >= MIN_DUPLICATE_LENGTH; length--) {
+    const start = y.plain.slice(0, length);
+    if (said.endsWith(start) && !own.includes(start)) return right.slice(y.at[length]);
+  }
+  return right;
+};
+
+// 長度差超過兩成才算其中一邊比較完整，否則只是用字不同
+const LONGER = 1.2;
+const sameLength = (a: string, b: string) => {
+  const [short, long] = [normalize(a).length, normalize(b).length].sort((m, n) => m - n);
+  return long <= short * LONGER;
+};
+
 /** 兩段都轉到的同一句：選較完整的文字，時間與講者依它落在哪一段 */
 const pickFuller = (x: TranscriptSegment, y: TranscriptSegment, afterY: TranscriptSegment | undefined, cut: number): TranscriptSegment => {
   const xLength = normalize(x.text).length, yLength = normalize(y.text).length;
-  const xLonger = xLength > yLength * 1.2, yLonger = yLength > xLength * 1.2;
+  const xLonger = xLength > yLength * LONGER, yLonger = yLength > xLength * LONGER;
   // 前一段越後面時間越容易偏，以後一段的為準；後一段從句子中間開始聽時，它的時間會太晚
   const startTimeSeconds = xLonger ? Math.min(x.startTimeSeconds, y.startTimeSeconds) : y.startTimeSeconds;
   const own = startTimeSeconds < cut ? x : y;
@@ -148,6 +199,17 @@ const pickFuller = (x: TranscriptSegment, y: TranscriptSegment, afterY: Transcri
   const splitInRight = xLonger && afterY !== undefined && coverage(x, [y]) < 0.8 && coverage(x, [y, afterY]) >= 0.8;
   const fuller = splitInRight || yLonger ? y : xLonger ? x : own;
   return { ...own, text: fuller.text, startTimeSeconds: splitInRight ? y.startTimeSeconds : startTimeSeconds };
+};
+
+/** 把另一邊補上的句子依時間插進來，兩邊各自的順序不變；同一秒時前一段的在前 */
+const insertByTime = (main: TranscriptSegment[], extra: TranscriptSegment[], mainFirst: boolean): TranscriptSegment[] => {
+  const result: TranscriptSegment[] = [];
+  let k = 0;
+  for (const s of main) {
+    while (k < extra.length && (extra[k].startTimeSeconds < s.startTimeSeconds || (!mainFirst && extra[k].startTimeSeconds === s.startTimeSeconds))) result.push(extra[k++]);
+    result.push(s);
+  }
+  return [...result, ...extra.slice(k)];
 };
 
 /**
@@ -159,7 +221,20 @@ export const mergeOverlap = (tail: TranscriptSegment[], head: TranscriptSegment[
   if (tail.length === 0 || head.length === 0) return [...tail, ...head];
   const pairs = alignSegments(tail, head);
   if (pairs.length === 0) return null;
-  const picked = pairs.map(([i, j]) => pickFuller(tail[i], head[j], head[j + 1], cut));
+  const picked = pairs.map(([i, j]) => {
+    const fuller = pickFuller(tail[i], head[j], head[j + 1], cut);
+    if (j > 0) {
+      // 前一段的最後一句可能被音訊結尾截斷，後一段聽到的是完整的
+      const cutOff = i === tail.length - 1 && fuller.text === tail[i].text && sameLength(tail[i].text, head[j].text);
+      return cutOff ? { ...fuller, text: head[j].text } : fuller;
+    }
+    // 後一段的音訊從切點前幾秒開始，第一句常常是從中間聽起
+    const joined = joinHalves(tail[i].text, head[j].text);
+    if (joined && normalize(joined.text).length > normalize(fuller.text).length) {
+      return { ...fuller, text: joined.text, startTimeSeconds: Math.min(tail[i].startTimeSeconds, head[j].startTimeSeconds) };
+    }
+    return fuller.text === head[j].text ? { ...fuller, text: dropRepeatedStart(tail.slice(0, i), tail[i].text, fuller.text) } : fuller;
+  });
 
   const merged: TranscriptSegment[] = [];
   let i = 0, j = 0;
@@ -178,7 +253,7 @@ export const mergeOverlap = (tail: TranscriptSegment[], head: TranscriptSegment[
     const main = (tailIsMain ? a : b).filter(s =>
       normalize(s.text).length < MIN_DUPLICATE_LENGTH || absorbed.every(n => coverage(s, [n]) < 0.8));
     const extra = (tailIsMain ? b : a).filter(s => coverage(s, [picked[p - 1], ...main, picked[p]]) < 0.65);
-    merged.push(...(tailIsMain ? [...main, ...extra] : [...extra, ...main]));
+    merged.push(...insertByTime(main, extra, tailIsMain));
     if (p === pairs.length) break;
     merged.push(picked[p]);
     i = nextI + 1;

@@ -209,6 +209,28 @@ const SRT_CHARS_PER_SECOND = 4;
 const SRT_MIN_SECONDS = 1.5;
 const SRT_MAX_SECONDS = 7;
 const SRT_OVERLAP_SECONDS = 0.5;
+// 一條字幕最多放幾個字：最長的顯示時間裡看得完的量
+const SRT_MAX_CHARS = SRT_MAX_SECONDS * SRT_CHARS_PER_SECOND;
+
+/** 閱讀量：英文、數字的兩個字母約等於一個中文字 */
+const readingLength = (text: string) => [...text].reduce((sum, char) => sum + (/[\u2e80-\uffef]/.test(char) ? 1 : 0.5), 0);
+
+/** 太長的一句切成幾條字幕：盡量切在標點，其次是空白，都沒有才直接切 */
+const splitForSubtitles = (text: string): string[] => {
+  const pieces: string[] = [];
+  let rest = text;
+  while (readingLength(rest) > SRT_MAX_CHARS) {
+    let end = 0;
+    for (let used = 0; end < rest.length && (used += readingLength(rest[end])) <= SRT_MAX_CHARS;) end++;
+    const head = rest.slice(0, end);
+    // 切點太前面會切出很短的一條，至少要有三分之一
+    const cut = [/[。！？!?；;\n](?=[^。！？!?；;\n]*$)/, /[，、,：:](?=[^，、,：:]*$)/, /\s(?=\S*$)/]
+      .map(pattern => head.search(pattern) + 1).find(at => at >= end / 3) ?? end;
+    pieces.push(rest.slice(0, cut).trim());
+    rest = rest.slice(cut).trim();
+  }
+  return [...pieces, rest].filter(Boolean);
+};
 
 /**
  * Generates SRT formatted string from transcript segments
@@ -221,15 +243,28 @@ export const generateSrtContent = (segments: TranscriptSegment[]): string => {
     // 時間可能被手動改過，依時間排序（穩定排序，同時間的句子維持原順序）
     .sort((a, b) => a.startTimeSeconds - b.startTimeSeconds);
 
-  return cues.map((segment, index) => {
+  const lines = cues.flatMap((segment, index) => {
     const start = segment.startTimeSeconds;
-    const reading = Math.min(SRT_MAX_SECONDS, Math.max(SRT_MIN_SECONDS, segment.text.length / SRT_CHARS_PER_SECOND));
     const nextStart = cues[index + 1]?.startTimeSeconds ?? Infinity;
-    // 下一句和這句同一秒開始時，至少顯示 0.5 秒（與下一句重疊）
-    const end = Math.max(start + SRT_OVERLAP_SECONDS, Math.min(start + reading, nextStart));
+    const lengthOf = (text: string) => Math.min(SRT_MAX_SECONDS, Math.max(SRT_MIN_SECONDS, readingLength(text) / SRT_CHARS_PER_SECOND));
+    const pieces = splitForSubtitles(segment.text);
+    const reading = pieces.map(lengthOf);
+    const total = reading.reduce((sum, seconds) => sum + seconds, 0);
+    // 說得比估計的快：每條等比例縮短，剛好接到下一句。時間太短、分成幾條會一閃而過的就不分
+    const scale = Math.min(1, (nextStart - start) / total);
+    const split = (total * scale) / pieces.length >= SRT_MIN_SECONDS;
+    const speaker = segment.speaker.trim() ? `${segment.speaker}: ` : '';
+    let from = start;
+    return (split ? pieces : [segment.text]).map((text, i) => {
+      // 下一句和這句同一秒開始時，至少顯示 0.5 秒（與下一句重疊）
+      const to = split ? from + reading[i] * scale : Math.max(start + SRT_OVERLAP_SECONDS, Math.min(start + lengthOf(text), nextStart));
+      const line = { from, to, text: i === 0 ? speaker + text : text };
+      from = to;
+      return line;
+    });
+  });
 
-    return `${index + 1}
-${formatSrtTime(start)} --> ${formatSrtTime(end)}
-${segment.speaker.trim() ? `${segment.speaker}: ` : ''}${segment.text}`;
-  }).join('\n\n') + '\n';
+  return lines.map(({ from, to, text }, index) => `${index + 1}
+${formatSrtTime(from)} --> ${formatSrtTime(to)}
+${text}`).join('\n\n') + '\n';
 };

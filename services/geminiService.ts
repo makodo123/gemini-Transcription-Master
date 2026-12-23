@@ -36,7 +36,8 @@ export const setPreferredModel = (model: string) => {
   fallbackLookup = null;
 };
 
-// 某個模型因為安全規則等原因擋下一段音訊時，改用哪個模型再試一次（同一段音訊在同一個模型上重送結果一樣）
+// 某個模型因為安全規則等原因擋下一段音訊時，改用哪個模型再試一次（同一段音訊在同一個模型上重送結果一樣）；
+// 忙碌時也優先用它
 const BLOCKED_FALLBACK: Record<string, string> = {
   'gemini-3.8-flash': 'gemini-3.6-flash',
   'gemini-3.6-flash': 'gemini-3-flash-preview',
@@ -227,7 +228,7 @@ export const buildTranscriptionPrompt = (speakers: SpeakerHint[] = []): string =
     '請將這段音訊轉錄為逐字稿。',
     '',
     '要求：',
-    '1. 使用繁體中文 (Traditional Chinese)。',
+    '1. 使用繁體中文 (Traditional Chinese)。中文字之間不要加空白，停頓用標點符號表示。',
     ...speakerRule,
     '3. 提供每一句話相對於音訊開頭的時間點 (格式: MM:SS)。',
     '4. 如果音訊包含多種語言，請主要轉錄為中文，保留專有名詞原文。',
@@ -392,8 +393,11 @@ export const transcribeChunk = async (
         // 等過一次還是忙：這一段先請別的模型轉，不要讓使用者一直等。都不行就照原本的錯誤繼續重試。
         // 失敗的請求也算進每日額度（免費方案每個模型一天只有 20 次），所以隔一次才找別的模型
         const busyModel = model;
-        for (const { id } of MODEL_CHOICES) {
-          if (response || id === busyModel) continue;
+        // 先找平常比較空的（實測 3.8 常常忙到完全沒回應，排前面會白等一分半）
+        const others = MODEL_CHOICES.map(c => c.id).filter(id => id !== busyModel)
+          .sort((a, b) => Number(b === BLOCKED_FALLBACK[busyModel]) - Number(a === BLOCKED_FALLBACK[busyModel]));
+        for (const id of others) {
+          if (response) break;
           const reply = await generate(id, ALTERNATIVE_TIMEOUT_MS).catch(() => null);
           if (!reply || isBlockedReply(reply)) continue;
           response = reply;

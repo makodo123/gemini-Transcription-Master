@@ -7,7 +7,7 @@ import { SpeakerChange, swapSpeakersInChunk, applySpeakerChanges, revertSpeakerC
 import { saveProgress, loadProgress, clearProgress, updateProgressTranscripts, claimProgress } from '../utils/progressStorage';
 import { parseGeminiError, parseAudioError, quotaAdvice, ErrorType, AppError } from '../utils/errorHandling';
 import { acquireRunLock } from '../utils/runLock';
-import { saveSpeedHistory } from '../utils/speedHistory';
+import { estimateRemainingMs, saveSpeedHistory } from '../utils/speedHistory';
 import { CHUNK_DURATION, CHUNK_OVERLAP, MAX_CONCURRENCY } from '../constants';
 
 export type TranscribeMode = 'start' | 'retryFailed' | 'restart';
@@ -323,11 +323,13 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
         ? transcriptsRef.current.filter(t => t.failedChunk === undefined).length
         : resuming ? savedProgress!.transcripts.filter(t => t.failedChunk === undefined).length : 0;
       const processingStartedAt = performance.now();
+      const startedAt = new Map<number, number>();
+      const finishedMs: number[] = [];
 
       const remainingNote = () => {
         if (doneThisRun === 0 || doneThisRun >= chunksThisRun) return undefined;
-        const msPerChunk = (performance.now() - processingStartedAt) / doneThisRun;
-        const seconds = ((chunksThisRun - doneThisRun) * msPerChunk) / 1000;
+        const now = performance.now();
+        const seconds = estimateRemainingMs(now - processingStartedAt, finishedMs, [...startedAt.values()].map(at => now - at), chunksThisRun) / 1000;
         return `預估還要${seconds < 60 ? '不到 1 分鐘' : `約 ${Math.round(seconds / 60)} 分鐘`}`;
       };
 
@@ -361,6 +363,8 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
         const chunkFailed = segments.some(seg => seg.failedChunk !== undefined);
         (chunkFailed ? failed : completed).add(chunkIndex);
         doneThisRun++;
+        finishedMs.push(performance.now() - (startedAt.get(chunkIndex) ?? processingStartedAt));
+        startedAt.delete(chunkIndex);
         producedSegments += segments.filter(seg => seg.failedChunk === undefined).length;
         const completedList = [...completed];
         setTranscripts(prev => {
@@ -414,6 +418,7 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
           if (i === undefined) return;
 
           inFlight++;
+          startedAt.set(i, performance.now());
           updateStats();
           const startTimeOffset = i * CHUNK_DURATION;
 
@@ -458,6 +463,7 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
             }], i);
           } finally {
             inFlight--;
+            startedAt.delete(i);
             updateStats();
           }
         }

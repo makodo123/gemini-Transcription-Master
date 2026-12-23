@@ -1,3 +1,13 @@
+/**
+ * 估計這一輪還要多少毫秒。好幾段同時進行，第一段完成時其他段也差不多了：
+ * 進行中的段落依已經過的時間算進度，不然一開始會高估好幾倍。
+ */
+export const estimateRemainingMs = (elapsedMs: number, finishedMs: number[], inFlightMs: number[], totalChunks: number): number => {
+  const average = finishedMs.reduce((sum, ms) => sum + ms, 0) / finishedMs.length;
+  const done = finishedMs.length + inFlightMs.reduce((sum, ms) => sum + Math.min(0.9, ms / average), 0);
+  return Math.max(0, totalChunks - done) * (elapsedMs / done);
+};
+
 /** 某個模型上次轉錄的速度，用來在選檔後預估所需時間 */
 export interface SpeedHistory {
   /** 單段 API 請求平均秒數 */
