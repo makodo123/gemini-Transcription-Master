@@ -155,13 +155,13 @@ function App() {
     };
     const save = () => {
       cancel();
-      saveLastTranscript(transcriptOwner.fileName, transcriptOwner.fileSize, transcripts);
+      saveLastTranscript(transcriptOwner.fileName, transcriptOwner.fileSize, transcripts, transcription.totalChunks);
     };
     const timer = setTimeout(save, 1000);
     // 這一秒內就關掉頁面：馬上存，否則剛轉錄完成（進度已清除）的逐字稿會整份消失
     window.addEventListener('pagehide', save);
     return cancel;
-  }, [transcripts, transcriptOwner?.fileName, transcriptOwner?.fileSize]);
+  }, [transcripts, transcription.totalChunks, transcriptOwner?.fileName, transcriptOwner?.fileSize]);
 
   // 畫面上沒有逐字稿時（例如換了新檔案），重新讀取保存的那一份，提供找回
   const hasTranscripts = transcripts.length > 0;
@@ -172,7 +172,7 @@ function App() {
   const openSavedTranscript = () => {
     if (!savedTranscript) return;
     if (transcripts.length > 0 && !confirmDiscard('打開上次的逐字稿')) return;
-    transcription.restore(savedTranscript.transcripts);
+    transcription.restore(savedTranscript.transcripts, savedTranscript.totalChunks);
     setRestoredFrom({ fileName: savedTranscript.fileName, fileSize: savedTranscript.fileSize });
     setFile(null);
     selectedFileRef.current = null;
@@ -385,6 +385,7 @@ function App() {
         {showTranscriptPanel && (
           <TranscriptPanel
             transcripts={transcripts}
+            totalChunks={transcription.totalChunks}
             audioUrl={audioUrl}
             isBusy={isBusy}
             speakers={transcription.speakers}

@@ -7,15 +7,17 @@ export interface SavedTranscript {
   fileSize: number;
   transcripts: TranscriptSegment[];
   savedAt: number;
+  /** 轉錄時分成幾段；舊版保存的沒有 */
+  totalChunks?: number;
 }
 
 const STORAGE_KEY = 'transcription_last';
 // 共用電腦上不要一直留著別人的逐字稿
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
-export const saveLastTranscript = (fileName: string, fileSize: number, transcripts: TranscriptSegment[]): void => {
+export const saveLastTranscript = (fileName: string, fileSize: number, transcripts: TranscriptSegment[], totalChunks?: number): void => {
   try {
-    const saved: SavedTranscript = { fileName, fileSize, transcripts, savedAt: Date.now() };
+    const saved: SavedTranscript = { fileName, fileSize, transcripts, savedAt: Date.now(), totalChunks };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
   } catch (error) {
     // 空間不足等情況：不影響使用，只是沒有自動保存
@@ -35,7 +37,9 @@ export const loadLastTranscript = (): SavedTranscript | null => {
       clearLastTranscript();
       return null;
     }
-    return transcripts.length > 0 ? parsed : null;
+    if (transcripts.length === 0) return null;
+    const { totalChunks } = parsed;
+    return { ...parsed, totalChunks: Number.isInteger(totalChunks) && totalChunks! > 0 ? totalChunks : undefined };
   } catch (error) {
     console.error('Failed to load transcript:', error);
     return null;

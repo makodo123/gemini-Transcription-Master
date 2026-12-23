@@ -117,18 +117,20 @@ describe('generateSrtContent', () => {
 describe('段數計算', () => {
   it.each([
     [300, 1],
-    [300.5, 1], // 結尾不到 1 秒併入前一段
-    [302, 2],
+    [310.8, 1], // 結尾不到 30 秒併入前一段
+    [330, 1],
+    [330.1, 2],
     [0.5, 1],
     [3600.025, 12], // 編碼器延遲多出的幾十毫秒不另成一段
-    [3601.5, 13],
+    [3631.5, 13],
+    [1510, 5], // 最後 10 秒不值得單獨用掉一次額度
   ])('%d 秒 → %d 段', (seconds, chunks) => {
     expect(getChunkCountForDuration(seconds, 300)).toBe(chunks);
   });
 
   it('getChunkCount 與 getChunkCountForDuration 一致', () => {
-    const pcm = new Int16Array(Math.round(302 * TRANSCRIBE_SAMPLE_RATE));
-    expect(getChunkCount(pcm, 300)).toBe(getChunkCountForDuration(302, 300));
+    const pcm = new Int16Array(Math.round(331 * TRANSCRIBE_SAMPLE_RATE));
+    expect(getChunkCount(pcm, 300)).toBe(getChunkCountForDuration(331, 300));
   });
 });
 
@@ -147,43 +149,36 @@ describe('pcmChunkToWav', () => {
   };
 
   it('產生 16kHz 單聲道 16-bit 的 WAV 標頭', async () => {
-    const pcm = new Int16Array(TRANSCRIBE_SAMPLE_RATE * 3).fill(1234);
-    const wav = await readWav(pcmChunkToWav(pcm, 0, 1));
+    const pcm = new Int16Array(TRANSCRIBE_SAMPLE_RATE * 120).fill(1234);
+    const wav = await readWav(pcmChunkToWav(pcm, 0, 60));
     expect(wav).toMatchObject({
       riff: 'RIFF', wave: 'WAVE', fmt: 'fmt ', data: 'data',
       format: 1, channels: 1, sampleRate: 16000, byteRate: 32000, bits: 16,
-      dataBytes: 32000, riffSize: 36 + 32000, totalBytes: 44 + 32000, firstSample: 1234,
+      dataBytes: 60 * 32000, riffSize: 36 + 60 * 32000, totalBytes: 44 + 60 * 32000, firstSample: 1234,
     });
   });
 
   it('切出指定的那一段', async () => {
-    const pcm = new Int16Array(TRANSCRIBE_SAMPLE_RATE * 3.5);
-    pcm.fill(7, TRANSCRIBE_SAMPLE_RATE, TRANSCRIBE_SAMPLE_RATE * 2);
-    const wav = await readWav(pcmChunkToWav(pcm, 1, 1));
+    const pcm = new Int16Array(TRANSCRIBE_SAMPLE_RATE * 180);
+    pcm.fill(7, TRANSCRIBE_SAMPLE_RATE * 60, TRANSCRIBE_SAMPLE_RATE * 120);
+    const wav = await readWav(pcmChunkToWav(pcm, 1, 60));
     expect(wav.firstSample).toBe(7);
-    expect(wav.dataBytes).toBe(TRANSCRIBE_SAMPLE_RATE * 2);
+    expect(wav.dataBytes).toBe(TRANSCRIBE_SAMPLE_RATE * 60 * 2);
   });
 
-  it('結尾剛好 1 秒時，最後一段一路切到結尾（不漏掉最後一秒）', async () => {
-    const pcm = new Int16Array(TRANSCRIBE_SAMPLE_RATE * 3);
-    expect(getChunkCount(pcm, 1)).toBe(2);
-    const wav = await readWav(pcmChunkToWav(pcm, 1, 1));
-    expect(wav.dataBytes).toBe(TRANSCRIBE_SAMPLE_RATE * 2 * 2);
+  it.each([0.5, 10.8, 30])('結尾剩 %d 秒：併入最後一段，一路切到結尾（不漏掉最後幾秒）', async tail => {
+    const pcm = new Int16Array(TRANSCRIBE_SAMPLE_RATE * (120 + tail));
+    expect(getChunkCount(pcm, 60)).toBe(2);
+    const wav = await readWav(pcmChunkToWav(pcm, 1, 60));
+    expect(wav.dataBytes).toBe(TRANSCRIBE_SAMPLE_RATE * (60 + tail) * 2);
   });
 
   it('前後重疊：每段多帶 overlap 秒，第一段沒有前面、最後一段到結尾', async () => {
-    const pcm = new Int16Array(TRANSCRIBE_SAMPLE_RATE * 10);
-    const seconds = async (i: number) => (await readWav(pcmChunkToWav(pcm, i, 3, 1))).dataBytes / 2 / TRANSCRIBE_SAMPLE_RATE;
-    expect(await seconds(0)).toBe(4); // 0–4 秒
-    expect(await seconds(1)).toBe(5); // 2–7 秒
-    expect(await seconds(2)).toBe(5); // 5–10 秒（最後一段負責 6 秒到結尾）
-  });
-
-  it('結尾不到 1 秒併入最後一段', async () => {
-    const pcm = new Int16Array(TRANSCRIBE_SAMPLE_RATE * 2.5);
-    expect(getChunkCount(pcm, 1)).toBe(2);
-    const wav = await readWav(pcmChunkToWav(pcm, 1, 1));
-    expect(wav.dataBytes).toBe(TRANSCRIBE_SAMPLE_RATE * 1.5 * 2);
+    const pcm = new Int16Array(TRANSCRIBE_SAMPLE_RATE * 200);
+    const seconds = async (i: number) => (await readWav(pcmChunkToWav(pcm, i, 60, 10))).dataBytes / 2 / TRANSCRIBE_SAMPLE_RATE;
+    expect(await seconds(0)).toBe(70); // 0–70 秒
+    expect(await seconds(1)).toBe(80); // 50–130 秒
+    expect(await seconds(2)).toBe(90); // 110–200 秒（最後一段負責 120 秒到結尾）
   });
 });
 
@@ -217,7 +212,7 @@ describe('chunkWindow', () => {
     expect(chunkWindow(1200, 3, 300, 10)).toEqual({ audioStart: 890, audioEnd: 1200, ownStart: 900, ownEnd: Infinity });
   });
 
-  it('結尾不到 1 秒併入最後一段時，最後一段也到結尾', () => {
-    expect(chunkWindow(600.5, 1, 300, 10)).toEqual({ audioStart: 290, audioEnd: 600.5, ownStart: 300, ownEnd: Infinity });
+  it('結尾太短併入最後一段時，最後一段也到結尾', () => {
+    expect(chunkWindow(620, 1, 300, 10)).toEqual({ audioStart: 290, audioEnd: 620, ownStart: 300, ownEnd: Infinity });
   });
 });

@@ -15,7 +15,14 @@ const segments = [
 
 describe('對調講者', () => {
   it('依開始時間算出第幾段（每 5 分鐘）', () => {
-    expect([0, 299.9, 300, 650].map(chunkIndexOf)).toEqual([0, 0, 1, 2]);
+    expect([0, 299.9, 300, 650].map(s => chunkIndexOf(s))).toEqual([0, 0, 1, 2]);
+  });
+
+  it('結尾太短併入最後一段時，那幾秒算在最後一段，對調也一起換', () => {
+    expect([299, 300, 650].map(s => chunkIndexOf(s, 2))).toEqual([0, 1, 1]);
+    const all = [...segments.slice(0, 5), seg('g', 610, '我')];
+    expect(swapSpeakersInChunk(all, 1, '我', '面試官', 2).map(c => c.id)).toEqual(['c', 'd', 'g']);
+    expect(speakersByChunk(all, 2).has(2)).toBe(false);
   });
 
   it('只對調那一段裡的兩位講者，其他講者與其他段不變', () => {

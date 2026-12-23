@@ -1,5 +1,6 @@
 import { TranscriptSegment } from "../types";
 import { decodeStreaming } from "./streamDecode";
+import { MIN_TAIL_SECONDS } from "../constants";
 
 // 語音辨識用 16kHz 單聲道就足夠，上傳量比 44.1/48kHz 立體聲小很多
 export const TRANSCRIBE_SAMPLE_RATE = 16000;
@@ -49,18 +50,15 @@ const decodeWholeFile = async (file: File): Promise<Int16Array> => {
   return pcm;
 };
 
-// 結尾剩不到 1 秒時併入前一段，不單獨送出（編碼器延遲常讓長度多出幾十毫秒）
-const MIN_TAIL_FRAMES = TRANSCRIBE_SAMPLE_RATE;
-
 /**
  * Returns how many chunks of the given duration the audio splits into.
  */
 export const getChunkCount = (pcm: Int16Array, chunkDurationSeconds: number): number =>
   getChunkCountForDuration(pcm.length / TRANSCRIBE_SAMPLE_RATE, chunkDurationSeconds);
 
-/** 依長度（秒）算出會切成幾段，規則與 getChunkCount 相同 */
+/** 依長度（秒）算出會切成幾段，規則與 getChunkCount 相同；結尾太短的併入前一段 */
 export const getChunkCountForDuration = (durationSeconds: number, chunkDurationSeconds: number): number =>
-  Math.max(1, Math.ceil((durationSeconds * TRANSCRIBE_SAMPLE_RATE - MIN_TAIL_FRAMES) / (chunkDurationSeconds * TRANSCRIBE_SAMPLE_RATE)));
+  Math.max(1, Math.ceil((durationSeconds - MIN_TAIL_SECONDS) / chunkDurationSeconds));
 
 export interface ChunkWindow {
   /** 實際送出的音訊範圍（秒），含前後重疊 */

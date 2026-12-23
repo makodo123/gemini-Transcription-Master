@@ -97,6 +97,8 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
   const [stats, setStats] = useState<ProcessingStats>({ totalChunks: 0, processedChunks: 0, currentAction: '' });
   const [transcripts, setTranscripts] = useState<TranscriptSegment[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  // 這份逐字稿轉錄時分成幾段；不知道時（舊版保存的逐字稿）是 undefined
+  const [totalChunks, setTotalChunks] = useState<number>();
   const [perfReport, setPerfReport] = useState<PerfReport | null>(null);
   const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
   // 讓穩定的 callback（useCallback）也能讀到最新的逐字稿
@@ -132,6 +134,7 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
   const reset = () => {
     setStatus(AppStatus.IDLE);
     setTranscripts([]);
+    setTotalChunks(undefined);
     setUndoStack([]);
     setErrorMsg(null);
     setPerfReport(null);
@@ -170,7 +173,7 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
 
   /** 把第 chunk 段（每 5 分鐘一段）裡的兩位講者互換：分段辨識偶爾會把兩人對調 */
   const swapSpeakers = (chunk: number, a: string, b: string) => {
-    const changes = swapSpeakersInChunk(transcripts, chunk, a, b);
+    const changes = swapSpeakersInChunk(transcripts, chunk, a, b, totalChunks);
     if (changes.length === 0) return;
     setTranscripts(prev => applySpeakerChanges(prev, changes));
     pushUndo({ kind: 'speakers', changes, label: `已對調 ${formatTime(chunk * CHUNK_DURATION)} 起這段的「${a}」和「${b}」（${changes.length} 句）` });
@@ -185,7 +188,8 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
   }, []);
 
   /** 打開自動保存的逐字稿 */
-  const restore = (segments: TranscriptSegment[]) => {
+  const restore = (segments: TranscriptSegment[], chunks?: number) => {
+    setTotalChunks(chunks);
     transcriptHintsRef.current = [];
     edgesRef.current = {};
     setTranscripts(segments.map(withId));
@@ -272,6 +276,7 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
       setTranscripts(prev => prev.filter(t => t.failedChunk === undefined));
     } else if (savedProgress) {
       claimProgress(file.name, file.size);
+      setTotalChunks(savedProgress.totalChunks);
       // 失敗片段的佔位段落拿掉，這些片段會重送
       setTranscripts(savedProgress.transcripts.filter(t => t.failedChunk === undefined).map(withId));
     } else {
@@ -298,6 +303,7 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
 
       // 2. Plan chunks (each chunk is wrapped as WAV only when it is sent)
       const totalChunks = getChunkCount(pcm, CHUNK_DURATION);
+      setTotalChunks(totalChunks);
       const resuming = !!savedProgress && savedProgress.totalChunks === totalChunks;
       // 段數對不上（同名同大小、內容卻不同的檔案）：舊進度不能用，從頭開始
       if (savedProgress && !resuming) clearProgress(file.name, file.size);
@@ -376,7 +382,7 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
             if (edges[right - 1] && edges[right]) next = stitchBoundary(next, edges[right - 1], edges[right], right * CHUNK_DURATION);
           }
           const sorted = next.sort((a, b) => a.startTimeSeconds - b.startTimeSeconds);
-          const updated = removeBoundaryDuplicates(sorted, CHUNK_DURATION);
+          const updated = removeBoundaryDuplicates(sorted, CHUNK_DURATION, totalChunks);
           if (!progressClosedRef.current) {
             saveProgress(file.name, file.size, updated, completedList, totalChunks, hints, edges);
           }
@@ -534,7 +540,7 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
   };
 
   return {
-    status, isBusy, stats, transcripts, errorMsg, perfReport, failedCount, speakers,
+    status, isBusy, stats, transcripts, totalChunks, errorMsg, perfReport, failedCount, speakers,
     lastUndo: undoStack[undoStack.length - 1] ?? null,
     start, stop, reset, restore, updateSegment, renameSpeaker, swapSpeakers, deleteSegment, undo,
   };

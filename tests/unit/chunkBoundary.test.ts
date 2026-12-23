@@ -17,6 +17,12 @@ describe('keepOwnedSegments', () => {
 });
 
 describe('removeBoundaryDuplicates', () => {
+  it('結尾併入最後一段後，那裡不是切點：真的說了兩次的句子要保留', () => {
+    const twice = [seg(599, '那我們下次再聊吧'), seg(601, '那我們下次再聊吧')];
+    expect(removeBoundaryDuplicates(twice, 300, 2)).toHaveLength(2);
+    expect(removeBoundaryDuplicates(twice, 300, 3)).toHaveLength(1);
+  });
+
   it('切點附近同一句被兩段各留一次時只留一次', () => {
     const result = removeBoundaryDuplicates([seg(298, '我們下一步要討論預算'), seg(301, '我們下一步要討論預算。')], 300);
     expect(result.map(s => s.startTimeSeconds)).toEqual([298]);

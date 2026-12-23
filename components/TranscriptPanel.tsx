@@ -8,6 +8,8 @@ import { chunkIndexOf, speakersByChunk } from '../utils/speakerSwap';
 
 interface TranscriptPanelProps {
   transcripts: TranscriptSegment[];
+  /** 轉錄時分成幾段；不知道時只看時間 */
+  totalChunks?: number;
   /** 原始音檔的網址，用來播放；沒有檔案（例如找回的逐字稿）時為 null */
   audioUrl: string | null;
   isBusy: boolean;
@@ -30,7 +32,7 @@ interface TranscriptPanelProps {
 
 /** 逐字稿結果：工具列（改講者、複製、下載）與每一段的編輯欄 */
 const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
-  transcripts, audioUrl, isBusy, speakers, includeTimestamps, copyNotice,
+  transcripts, totalChunks, audioUrl, isBusy, speakers, includeTimestamps, copyNotice,
   onIncludeTimestampsChange, onRenameSpeaker, onSwapSpeakers, onUpdateSegment, onDeleteSegment, undoLabel, onUndo, onCopy, onDownloadTxt, onDownloadSrt,
 }) => {
   const [showSpeakerPanel, setShowSpeakerPanel] = useState(false);
@@ -85,8 +87,8 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
   }, [transcripts, currentTime]);
 
   // 每 5 分鐘一段的講者；超過一段、或這段有兩位以上講者時，在段落開頭放分隔線與「對調講者」
-  const chunkSpeakers = useMemo(() => speakersByChunk(transcripts), [transcripts]);
-  const multiChunk = transcripts.some(t => chunkIndexOf(t.startTimeSeconds) > 0);
+  const chunkSpeakers = useMemo(() => speakersByChunk(transcripts, totalChunks), [transcripts, totalChunks]);
+  const multiChunk = transcripts.some(t => chunkIndexOf(t.startTimeSeconds, totalChunks) > 0);
 
   return (
     <div className="bg-white rounded-xl shadow-lg border border-slate-200">
@@ -175,8 +177,8 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
 
       <div className="divide-y divide-slate-100 p-4 space-y-4">
         {transcripts.map((segment, idx) => {
-          const chunk = chunkIndexOf(segment.startTimeSeconds);
-          const firstOfChunk = idx === 0 || chunkIndexOf(transcripts[idx - 1].startTimeSeconds) !== chunk;
+          const chunk = chunkIndexOf(segment.startTimeSeconds, totalChunks);
+          const firstOfChunk = idx === 0 || chunkIndexOf(transcripts[idx - 1].startTimeSeconds, totalChunks) !== chunk;
           const speakersHere = chunkSpeakers.get(chunk) ?? [];
           return (
             <React.Fragment key={segment.id ?? idx}>

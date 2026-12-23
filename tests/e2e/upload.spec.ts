@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { test, expect, meetingWav, transcribe, startButton, sleep } from './helpers';
+import { test, expect, meetingWav, startButton, sleep } from './helpers';
 
 test.describe('首次開啟', () => {
   test('沒有 API Key 時：醒目的「設定 API Key」、使用步驟與隱私說明', async ({ page, openApp }) => {
@@ -73,10 +73,30 @@ test.describe('選擇音檔', () => {
     await page.getByRole('button', { name: '停止轉錄' }).click();
   });
 
-  test('結尾不到 1 秒不會多送一段', async ({ page, openApp, gemini }) => {
+  test('結尾不到 30 秒併入前一段：不多用額度，分段線和「對調這段的講者」也算在同一段，找回後也一樣', async ({ page, openApp, gemini, dialogs }) => {
+    gemini.handler = chunk => chunk === 0
+      ? [{ speaker: '甲', timestamp: '00:05', text: '第一段' }]
+      : [{ speaker: '甲', timestamp: '00:05', text: '第二段開頭' }, { speaker: '乙', timestamp: '05:10', text: '最後幾秒的內容' }];
     await openApp();
-    await transcribe(page, meetingWav(600.5));
+    await page.setInputFiles('input[type=file]', meetingWav(620));
+    await expect(page.getByText(/會分成 2 段/)).toBeVisible();
+    await startButton(page).click();
+    await expect(page.getByText('完成！', { exact: true })).toBeVisible({ timeout: 60_000 });
     expect(gemini.requests.sort()).toEqual([0, 1]);
+    expect(gemini.audioSeconds[1]).toBe(330); // 290–620 秒
+
+    const dividers = page.getByText(/^\d+:\d\d 起$/);
+    await expect(dividers).toHaveText(['00:00 起', '05:00 起']);
+    const speakers = () => page.getByLabel('講者', { exact: true }).evaluateAll(is => is.map(i => (i as HTMLInputElement).value));
+    await page.getByRole('button', { name: '對調這段的講者（05:00 起）' }).click();
+    expect(await speakers()).toEqual(['甲', '乙', '甲']);
+
+    await page.waitForTimeout(1200); // 等自動保存
+    dialogs.allowLeave = true;
+    await page.reload();
+    await page.getByRole('button', { name: '打開' }).click();
+    await expect(dividers).toHaveText(['00:00 起', '05:00 起']);
+    expect(await speakers()).toEqual(['甲', '乙', '甲']);
   });
 });
 

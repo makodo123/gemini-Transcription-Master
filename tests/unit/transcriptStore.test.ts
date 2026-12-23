@@ -23,6 +23,15 @@ describe('transcriptStore', () => {
     expect(loadLastTranscript()).toBeNull();
   });
 
+  it('記得分成幾段；舊版沒有或不合理時當作不知道', () => {
+    saveLastTranscript('meeting.mp3', 1000, segments, 5);
+    expect(loadLastTranscript()!.totalChunks).toBe(5);
+    for (const totalChunks of [undefined, 0, -1, 'x']) {
+      localStorage.setItem('transcription_last', JSON.stringify({ fileName: 'a.mp3', fileSize: 1, transcripts: segments, savedAt: Date.now(), totalChunks }));
+      expect(loadLastTranscript()!.totalChunks).toBeUndefined();
+    }
+  });
+
   it('可以刪除', () => {
     saveLastTranscript('meeting.mp3', 1000, segments);
     clearLastTranscript();
