@@ -1,6 +1,7 @@
 import {
   test, expect, meetingWav, transcribe, startButton, restartButton, transcriptTexts, timeValues,
   progressInStorage, serverError, invalidKey, quotaExceeded, sleep, continueButton,
+  dailyQuota,
 } from './helpers';
 
 test('三段都成功：依時間排序、HH:MM:SS 換算正確、顯示白話摘要', async ({ page, openApp, gemini }) => {
@@ -202,17 +203,15 @@ test('段落交界：每段前後多送 10 秒，跨切點的句子只出現一�
 });
 
 test('每日額度用完：不重試，直接暫停並說明隔天重置，不留著過時的預估時間', async ({ page, openApp, gemini }) => {
-  const dailyQuota = { error: { code: 429, message: 'You exceeded your current quota', status: 'RESOURCE_EXHAUSTED',
-    details: [{ violations: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier' }] }] } };
   gemini.handler = chunk => (chunk === 0 ? [{ speaker: 'A', timestamp: '00:01', text: 'c0' }] : dailyQuota);
   await openApp();
   await page.setInputFiles('input[type=file]', meetingWav());
   await startButton(page).click();
-  await expect(page.getByText(/今天的額度已用完/)).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByText(/太平洋時間午夜/)).toBeVisible();
+  await expect(page.getByText(/每個轉錄模型今天的額度都已用完/)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/大約 2 小時 0 分鐘後重置/)).toBeVisible();
   await expect(page.getByText('已暫停', { exact: true })).toBeVisible();
   await expect(page.getByText(/預估還要/)).toHaveCount(0);
-  expect(gemini.requests.filter(c => c !== 0).length).toBeLessThanOrEqual(2); // 沒有重試
+  expect(gemini.requests.filter(c => c !== 0).length).toBeLessThanOrEqual(6); // 沒有重試：同時進行的 2 段，3 個模型各試一次
 });
 
 test('段落交界：第 1 段的時間標晚十幾秒時，不漏句也不重複；中途重新整理後續傳也一樣', async ({ page, openApp, gemini, dialogs }) => {

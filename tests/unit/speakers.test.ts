@@ -32,6 +32,11 @@ describe('對調講者', () => {
     expect(swapped.map(s => s.speaker)).toEqual(['面試官', '我', '面試官', '我', '其他講者', '系統']);
   });
 
+  it('可以從那一段一路對調到結尾', () => {
+    const all = [...segments, seg('g', 700, '我')];
+    expect(swapSpeakersInChunk(all, 1, '我', '面試官', undefined, true).map(c => c.id)).toEqual(['c', 'd', 'g']);
+  });
+
   it('同一位講者不用對調', () => {
     expect(swapSpeakersInChunk(segments, 1, '我', '我')).toEqual([]);
   });

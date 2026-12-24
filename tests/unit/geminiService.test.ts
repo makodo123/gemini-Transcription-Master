@@ -14,6 +14,7 @@ vi.mock('@google/genai', () => ({
 const {
   transcribeChunk, requestLog, getActiveModel, resetModelSelection, pickFallbackModel, thinkingConfigFor, validateApiKey, MODEL_NAME,
   buildTranscriptionPrompt, cleanSpeakerHints, OTHER_SPEAKER, MODEL_CHOICES, setPreferredModel, getPreferredModel, REQUEST_TIMEOUT_MS,
+  allModelsExhausted, modelLabel, quotaSubstitute, resetExhaustedModels,
 } = await import('../../services/geminiService');
 const { parseGeminiError, ErrorType } = await import('../../utils/errorHandling');
 
@@ -404,6 +405,67 @@ describe('模型忙碌（503）', () => {
     expect(generateContent).toHaveBeenCalledTimes(2);
     await work;
   });
+});
+
+describe('今天的額度用完時自動換模型', () => {
+  const daily = () => new Error('{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","details":[{"violations":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]},{"retryDelay":"3600s"}]}}');
+  const busy = () => new Error('{"error":{"code":503,"status":"UNAVAILABLE"}}');
+  const ok = reply([{ speaker: 'A', timestamp: '00:01', text: '好' }]);
+  const usedModels = () => generateContent.mock.calls.map(c => c[0].model);
+  const only = (states: Record<string, () => unknown>) =>
+    generateContent.mockImplementation(async ({ model }) => { const result = states[model](); if (result instanceof Error) throw result; return result; });
+
+  it('馬上改用另一個模型，不等待；同一輪之後直接用它，不再試額度用完的', async () => {
+    only({ 'gemini-3.6-flash': daily, 'gemini-3-flash-preview': () => ok });
+    expect((await transcribeChunk(audio, 'key', 0, 0, { switchOnQuota: true })).map(s => s.text)).toEqual(['好']);
+    expect(requestLog.at(-1)).toMatchObject({ ok: true, model: 'gemini-3-flash-preview', switchedFrom: { model: 'gemini-3.6-flash', reason: 'quota' } });
+    expect(quotaSubstitute()).toEqual({ from: 'gemini-3.6-flash', to: 'gemini-3-flash-preview' });
+    await transcribeChunk(audio, 'key', 1, 300, { switchOnQuota: true });
+    expect(usedModels()).toEqual(['gemini-3.6-flash', 'gemini-3-flash-preview', 'gemini-3-flash-preview']);
+    // 選的模型不變；下一輪重新從它試起
+    expect(getActiveModel()).toBe('gemini-3.6-flash');
+    resetExhaustedModels();
+    expect(quotaSubstitute()).toBeNull();
+  });
+
+  it('關閉時不換模型，照舊回報額度用完', async () => {
+    only({ 'gemini-3.6-flash': daily, 'gemini-3-flash-preview': () => ok });
+    await expect(transcribeChunk(audio, 'key', 0, 0, { switchOnQuota: false })).rejects.toThrow(/PerDay/);
+    expect(usedModels()).toEqual(['gemini-3.6-flash']);
+  });
+
+  it('每個模型都用完才回報，每個只試一次', async () => {
+    generateContent.mockImplementation(async () => { throw daily(); });
+    await expect(transcribeChunk(audio, 'key', 0, 0, { switchOnQuota: true })).rejects.toThrow(/PerDay/);
+    expect(usedModels()).toEqual(['gemini-3.6-flash', 'gemini-3-flash-preview', 'gemini-3.8-flash']);
+    expect(allModelsExhausted()).toBe(true);
+    await expect(transcribeChunk(audio, 'key', 1, 300, { switchOnQuota: true })).rejects.toThrow(/PerDay/);
+    expect(generateContent).toHaveBeenCalledTimes(3); // 已知都用完，不再送
+  });
+
+  it('改用的模型一直忙：當成額度用完（整份暫停、保留進度），不是標成失敗', async () => {
+    only({ 'gemini-3.6-flash': daily, 'gemini-3-flash-preview': busy, 'gemini-3.8-flash': busy });
+    const error = await transcribeChunk(audio, 'key', 0, 0, { switchOnQuota: true, maxRetries: 0 }).catch(e => e);
+    expect(parseGeminiError(error).type).toBe(ErrorType.QUOTA_EXCEEDED);
+  });
+
+  it('改用的模型剛好已停用：再換下一個', async () => {
+    only({ 'gemini-3.6-flash': daily, 'gemini-3-flash-preview': () => new Error('{"error":{"code":404,"message":"models/x is not found","status":"NOT_FOUND"}}'), 'gemini-3.8-flash': () => ok });
+    await transcribeChunk(audio, 'key', 0, 0, { switchOnQuota: true });
+    expect(requestLog.at(-1)).toMatchObject({ ok: true, model: 'gemini-3.8-flash' });
+    expect(getActiveModel()).toBe('gemini-3.6-flash');
+  });
+
+  it('給使用者看的模型名稱不含括號裡的說明', () => {
+    expect(modelLabel('gemini-3.6-flash')).toBe('Gemini 3.6 Flash');
+    expect(modelLabel('gemini-x')).toBe('gemini-x');
+  });
+});
+
+it('有填專有名詞才加進指示', () => {
+  expect(buildTranscriptionPrompt()).not.toContain('專有名詞可');
+  expect(buildTranscriptionPrompt()).not.toContain('6.');
+  expect(buildTranscriptionPrompt([], ['王曉薇', '晴川科技'])).toMatch(/6\. .*沒有聽到的不要寫進去：王曉薇、晴川科技$/);
 });
 
 it('驗證 API Key 只送一次請求，不會把所有模型一頁一頁列完', async () => {

@@ -51,6 +51,8 @@ export interface ChunkEdges {
   tail: TranscriptSegment[];
   /** 其中已經照時間放進逐字稿的句子（id） */
   shown: string[];
+  /** 這一段（不只頭尾）出現過的講者標籤 */
+  speakers?: string[];
 }
 
 // 模型標的時間實測可能差十幾秒，範圍要比重疊的 10 秒大
@@ -64,7 +66,7 @@ export const chunkEdges = (segments: TranscriptSegment[], owned: TranscriptSegme
   const tailStart = rest.findIndex(s => s.startTimeSeconds >= ownEnd - TAIL_SECONDS);
   const tail = tailStart === -1 ? [] : rest.slice(tailStart);
   const inEdges = new Set([...head, ...tail].map(s => s.id));
-  return { head, tail, shown: owned.flatMap(s => s.id && inEdges.has(s.id) ? [s.id] : []) };
+  return { head, tail, shown: owned.flatMap(s => s.id && inEdges.has(s.id) ? [s.id] : []), speakers: [...new Set(segments.map(s => s.speaker))] };
 };
 
 /** 兩段文字依序共同出現的字數（最長共同子序列） */
@@ -157,6 +159,12 @@ const alignSegments = (a: TranscriptSegment[], b: TranscriptSegment[]): [number,
   }
   return pairs;
 };
+
+/** 前後兩段都轉到的句子，以及相同的長度（字） */
+export const matchedText = (tail: TranscriptSegment[], head: TranscriptSegment[]) =>
+  alignSegments(tail, head).map(([i, j]) => ({
+    left: tail[i], right: head[j], length: commonLength(normalize(tail[i].text), normalize(head[j].text)),
+  }));
 
 /** 這一句的內容有多少已經在另外這幾句裡（0–1）；另一邊可能把它分成兩句，或和別句合成一句 */
 const coverage = (segment: TranscriptSegment, others: (TranscriptSegment | undefined)[]): number => {

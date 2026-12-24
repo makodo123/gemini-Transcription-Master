@@ -2,7 +2,7 @@ import { GoogleGenAI, ThinkingConfig, ThinkingLevel, Type } from "@google/genai"
 import { TranscriptSegment, SpeakerHint } from "../types";
 import { blobToBase64, parseTimeStringToSeconds } from "../utils/audioUtils";
 import { toTraditional } from '../utils/traditional';
-import { isRateLimitError, isOverloadedError, suggestedRetryMs, isModelNotFoundError, parseGeminiError, ErrorType } from "../utils/errorHandling";
+import { isRateLimitError, isDailyQuotaError, isOverloadedError, suggestedRetryMs, isModelNotFoundError, parseGeminiError, ErrorType } from "../utils/errorHandling";
 
 /**
  * SDK 3 起預設改用正式版 API（v1），但部分 preview 模型（例如選單裡的 gemini-3-flash-preview）
@@ -44,6 +44,29 @@ const BLOCKED_FALLBACK: Record<string, string> = {
   'gemini-3-flash-preview': 'gemini-3.6-flash',
 };
 
+/** 給使用者看的名稱：選單上括號前面的部分 */
+export const modelLabel = (model: string): string =>
+  MODEL_CHOICES.find(c => c.id === model)?.label.split('（')[0] ?? model;
+
+// 今天額度已用完的模型與當時的錯誤（裡面有何時重置）。每一輪開始時清空，重新從選的模型試起
+const exhausted = new Map<string, unknown>();
+export const resetExhaustedModels = () => exhausted.clear();
+export const allModelsExhausted = () => MODEL_CHOICES.every(c => exhausted.has(c.id));
+
+/** 可以臨時改用的其他模型，額度用完或已停用的不算；平常比較空的排前面（實測 3.8 常常忙到完全沒回應，會白等一分半） */
+const alternativesTo = (model: string): string[] => {
+  const retired = activeModel === preferredModel ? null : preferredModel;
+  return MODEL_CHOICES.map(c => c.id as string)
+    .filter(id => id !== model && id !== retired && !exhausted.has(id))
+    .sort((a, b) => Number(b === BLOCKED_FALLBACK[model]) - Number(a === BLOCKED_FALLBACK[model]));
+};
+
+/** 選的模型額度用完、正在改用哪一個；沒有就是 null */
+export const quotaSubstitute = (): { from: string; to: string } | null => {
+  const to = exhausted.has(activeModel) ? alternativesTo(activeModel)[0] : undefined;
+  return to ? { from: activeModel, to } : null;
+};
+
 /** 回覆是空的，而且是被擋下（不是伺服器錯誤或網路問題） */
 const isBlockedReply = (response: { text?: string; promptFeedback?: { blockReason?: unknown }; candidates?: { finishReason?: unknown }[] }) =>
   !response.text && (
@@ -53,6 +76,7 @@ const isBlockedReply = (response: { text?: string; promptFeedback?: { blockReaso
 
 /** 回到選的模型（換 API Key 時：可用的模型可能不同，重新從選的模型開始） */
 export const resetModelSelection = () => {
+  exhausted.clear();
   activeModel = preferredModel;
   fallbackLookup = null;
 };
@@ -195,6 +219,10 @@ interface TranscribeOptions {
   signal?: AbortSignal;
   /** 轉錄前填的講者（已用 cleanSpeakerHints 整理過） */
   speakers?: SpeakerHint[];
+  /** 轉錄前填的專有名詞 */
+  terms?: string[];
+  /** 今天的額度用完時，自動改用還有額度的其他模型 */
+  switchOnQuota?: boolean;
   /** 這段負責的範圍從第幾秒開始（送出的音訊前面多帶了重疊的部分） */
   ownStart?: number;
 }
@@ -214,7 +242,7 @@ export const cleanSpeakerHints = (hints: SpeakerHint[]): SpeakerHint[] => {
  * 給 Gemini 的指示。每 5 分鐘一段是分開辨識的；沒有講者名單時只能照誰先開口編號，
  * 不同段落的「講者 1」可能是不同人。有名單時要它依角色判斷，各段才會一致。
  */
-export const buildTranscriptionPrompt = (speakers: SpeakerHint[] = []): string => {
+export const buildTranscriptionPrompt = (speakers: SpeakerHint[] = [], terms: string[] = []): string => {
   const speakerRule = speakers.length === 0
     ? ['2. 辨識說話者 (例如: 講者 1, 講者 2)。']
     : [
@@ -234,6 +262,9 @@ export const buildTranscriptionPrompt = (speakers: SpeakerHint[] = []): string =
     '4. 如果音訊包含多種語言，請主要轉錄為中文，保留專有名詞原文。',
     // 實測聽不懂的音訊，模型會自己編出一整段通順但不存在的對話
     '5. 只寫實際聽到的內容，不要猜測、補充或編造。聽不清楚的地方寫「［聽不清楚］」；完全沒有可辨識的說話內容時，回傳空陣列。',
+    ...(terms.length > 0
+      ? [`6. 錄音裡可能出現下列專有名詞，聽到發音相同或相近的詞時，用這裡的寫法；沒有聽到的不要寫進去：${terms.join('、')}`]
+      : []),
   ].join('\n');
 };
 
@@ -267,7 +298,7 @@ export interface RequestLogEntry {
   thinkingTokens?: number;
   model?: string;
   /** 原本選的模型沒辦法轉這一段，改用 model 轉錄成功 */
-  switchedFrom?: { model: string; reason: 'blocked' | 'busy' };
+  switchedFrom?: { model: string; reason: 'blocked' | 'busy' | 'quota' };
   error?: string;
 }
 
@@ -329,7 +360,7 @@ export const transcribeChunk = async (
     options?.signal?.throwIfAborted();
     log.uploadMB = +(base64Audio.length / 1e6).toFixed(1);
 
-    const prompt = buildTranscriptionPrompt(options?.speakers);
+    const prompt = buildTranscriptionPrompt(options?.speakers, options?.terms);
 
     const generate = (model: string, timeoutMs = REQUEST_TIMEOUT_MS) => {
       // 使用者停止、或這次請求逾時，都要真的中斷連線
@@ -373,14 +404,33 @@ export const transcribeChunk = async (
       }
     });
       return withTimeout(request, timeoutMs, abort)
+        .catch(error => {
+          if (isRateLimitError(error) && isDailyQuotaError(error)) exhausted.set(model, error);
+          throw error;
+        })
         .finally(() => options?.signal?.removeEventListener('abort', abort));
     };
 
-    let model = activeModel;
-    log.model = model;
+    const chosen = activeModel;
+    let model = chosen;
     let response;
     try {
-      response = await generate(model);
+      // 今天的額度用完就換下一個還有額度的模型，不算重試次數；都用完了才往外丟
+      for (;;) {
+        const next = options?.switchOnQuota && exhausted.has(model) ? alternativesTo(model)[0] : model;
+        if (!next) throw exhausted.get(model);
+        model = next;
+        log.model = model;
+        try {
+          response = await generate(model);
+          break;
+        } catch (error) {
+          // 臨時改用的模型剛好已停用：當成不能用，再換下一個
+          if (model !== chosen && isModelNotFoundError(error)) exhausted.set(model, exhausted.get(chosen));
+          if (!options?.switchOnQuota || !exhausted.has(model) || options.signal?.aborted) throw error;
+        }
+      }
+      if (model !== chosen) log.switchedFrom = { model: chosen, reason: 'quota' };
     } catch (error) {
       // 模型停用：換成替代模型馬上重送（不算重試次數）；找不到替代模型就照原錯誤往外丟
       if (isModelNotFoundError(error)) {
@@ -393,10 +443,7 @@ export const transcribeChunk = async (
         // 等過一次還是忙：這一段先請別的模型轉，不要讓使用者一直等。都不行就照原本的錯誤繼續重試。
         // 失敗的請求也算進每日額度（免費方案每個模型一天只有 20 次），所以隔一次才找別的模型
         const busyModel = model;
-        // 先找平常比較空的（實測 3.8 常常忙到完全沒回應，排前面會白等一分半）
-        const others = MODEL_CHOICES.map(c => c.id).filter(id => id !== busyModel)
-          .sort((a, b) => Number(b === BLOCKED_FALLBACK[busyModel]) - Number(a === BLOCKED_FALLBACK[busyModel]));
-        for (const id of others) {
+        for (const id of alternativesTo(busyModel)) {
           if (response) break;
           const reply = await generate(id, ALTERNATIVE_TIMEOUT_MS).catch(() => null);
           if (!reply || isBlockedReply(reply)) continue;
@@ -413,8 +460,8 @@ export const transcribeChunk = async (
 
     // 選的模型擋下這一段：改用另一個模型再試一次，而不是讓這一段失敗。另一個也不行就照原本的原因回報
     let blockedNote = '';
-    const alternative = BLOCKED_FALLBACK[model];
-    if (isBlockedReply(response) && alternative && alternative !== model) {
+    const alternative = alternativesTo(model)[0];
+    if (isBlockedReply(response) && alternative) {
       const blockedModel = model;
       const blocked = response;
       try {
@@ -466,5 +513,9 @@ export const transcribeChunk = async (
     log.error = String((error as Error)?.message || error).slice(0, 120);
     throw error;
   }
-  }, chunkIndex, options);
+  }, chunkIndex, options).catch(error => {
+    // 選的模型額度用完、臨時改用的又一直忙：當成額度用完，整份暫停並保留進度，不要一段一段標成失敗
+    const quotaError = options?.switchOnQuota && isOverloadedError(error) ? exhausted.get(activeModel) : undefined;
+    throw quotaError ?? error;
+  });
 };

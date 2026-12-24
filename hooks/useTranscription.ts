@@ -1,8 +1,10 @@
 import { useState, useRef, useMemo, useCallback, useEffect } from 'react';
 import { decodeAudio, getChunkCount, pcmChunkToWav, chunkWindow, formatTime, TRANSCRIBE_SAMPLE_RATE } from '../utils/audioUtils';
 import { ChunkEdges, chunkEdges, keepOwnedSegments, removeBoundaryDuplicates, stitchBoundary } from '../utils/chunkBoundary';
-import { transcribeChunk, getPreferredModel, getActiveModel, requestLog, RequestLogEntry, cleanSpeakerHints } from '../services/geminiService';
+import { transcribeChunk, getPreferredModel, getActiveModel, requestLog, RequestLogEntry, cleanSpeakerHints, modelLabel, quotaSubstitute, resetExhaustedModels, allModelsExhausted } from '../services/geminiService';
 import { AppStatus, TranscriptSegment, ProcessingStats, SpeakerHint } from '../types';
+import { alignSpeakers, applyAlignment } from '../utils/speakerAlign';
+import { TextChange, applyTextChanges, replaceAllChanges, revertTextChanges } from '../utils/findReplace';
 import { SpeakerChange, swapSpeakersInChunk, applySpeakerChanges, revertSpeakerChanges } from '../utils/speakerSwap';
 import { saveProgress, loadProgress, clearProgress, updateProgressTranscripts, claimProgress } from '../utils/progressStorage';
 import { parseGeminiError, parseAudioError, quotaAdvice, ErrorType, AppError } from '../utils/errorHandling';
@@ -15,7 +17,8 @@ export type TranscribeMode = 'start' | 'retryFailed' | 'restart';
 /** 可以復原的編輯：只記下改了什麼，復原時只把那部分改回來，不影響之後的其他修改 */
 export type UndoEntry =
   | { kind: 'delete'; segment: TranscriptSegment; label: string }
-  | { kind: 'speakers'; changes: SpeakerChange[]; label: string };
+  | { kind: 'speakers'; changes: SpeakerChange[]; label: string }
+  | { kind: 'text'; changes: TextChange[]; label: string };
 
 const MAX_UNDO = 20;
 const preview = (text: string) => (text.length > 12 ? `${text.slice(0, 12)}…` : text);
@@ -33,7 +36,11 @@ const switchNotes = (entries: RequestLogEntry[]): string[] => {
   const groups = new Map<string, number[]>();
   for (const { switchedFrom, model, chunk } of entries) {
     if (!switchedFrom) continue;
-    const why = switchedFrom.reason === 'blocked' ? `段被 ${switchedFrom.model} 擋下` : `段遇到 ${switchedFrom.model} 忙碌`;
+    const why = {
+      blocked: `段被 ${switchedFrom.model} 擋下`,
+      busy: `段遇到 ${switchedFrom.model} 忙碌`,
+      quota: `段因為 ${switchedFrom.model} 今天的額度用完`,
+    }[switchedFrom.reason];
     const key = `${why}，自動改用 ${model} 轉錄`;
     groups.set(key, [...(groups.get(key) ?? []), chunk]);
   }
@@ -81,7 +88,7 @@ const fatalMessage = (error: AppError, resumeLabel: '繼續轉錄' | '開始轉�
     case ErrorType.MODEL_UNAVAILABLE:
       return `${error.userMessage}，網站需要更新才能繼續使用。請按頁面最下方的「回報問題」通知我們。`;
     case ErrorType.QUOTA_EXCEEDED:
-      return `${error.userMessage}。${quotaAdvice(error.message, resumeLabel)}`;
+      return `${error.userMessage}。${quotaAdvice(error.message, resumeLabel, allModelsExhausted())}`;
     case ErrorType.NETWORK_ERROR:
       return `網路連線中斷。恢復連線後按「${resumeLabel}」。`;
     default:
@@ -92,7 +99,10 @@ const fatalMessage = (error: AppError, resumeLabel: '繼續轉錄' | '開始轉�
 /**
  * 轉錄流程與它的狀態：讀取音檔、分段並行送出、重試、續傳、停止，以及逐字稿的編輯。
  */
-export const useTranscription = (file: File | null, apiKey: string, speakerHints: SpeakerHint[] = []) => {
+export const useTranscription = (
+  file: File | null, apiKey: string, speakerHints: SpeakerHint[] = [],
+  { terms = [], switchOnQuota = true }: { terms?: string[]; switchOnQuota?: boolean } = {},
+) => {
   const [status, setStatus] = useState<AppStatus>(AppStatus.IDLE);
   const [stats, setStats] = useState<ProcessingStats>({ totalChunks: 0, processedChunks: 0, currentAction: '' });
   const [transcripts, setTranscripts] = useState<TranscriptSegment[]>([]);
@@ -171,12 +181,23 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
     pushUndo({ kind: 'speakers', changes, label: `已將「${from}」改名為「${to}」（${changes.length} 句）` });
   };
 
-  /** 把第 chunk 段（每 5 分鐘一段）裡的兩位講者互換：分段辨識偶爾會把兩人對調 */
-  const swapSpeakers = (chunk: number, a: string, b: string) => {
-    const changes = swapSpeakersInChunk(transcripts, chunk, a, b, totalChunks);
+  /** 把第 chunk 段（每 5 分鐘一段；toEnd：從這段到結尾）裡的兩位講者互換：分段辨識偶爾會把兩人對調 */
+  const swapSpeakers = (chunk: number, a: string, b: string, toEnd = false) => {
+    const changes = swapSpeakersInChunk(transcripts, chunk, a, b, totalChunks, toEnd);
     if (changes.length === 0) return;
     setTranscripts(prev => applySpeakerChanges(prev, changes));
-    pushUndo({ kind: 'speakers', changes, label: `已對調 ${formatTime(chunk * CHUNK_DURATION)} 起這段的「${a}」和「${b}」（${changes.length} 句）` });
+    pushUndo({ kind: 'speakers', changes, label: `已對調 ${formatTime(chunk * CHUNK_DURATION)} ${toEnd ? '起到結尾' : '起這段'}的「${a}」和「${b}」（${changes.length} 句）` });
+  };
+
+  /** 逐字稿內容全部取代 */
+  const replaceText = (query: string, replacement: string) => {
+    const changes = replaceAllChanges(transcripts, query, replacement);
+    if (changes.length === 0) return;
+    setTranscripts(prev => applyTextChanges(prev, changes));
+    pushUndo({
+      kind: 'text', changes,
+      label: replacement ? `已將「${preview(query)}」取代為「${preview(replacement)}」（${changes.length} 句）` : `已刪掉「${preview(query)}」（${changes.length} 句）`,
+    });
   };
 
   // 穩定的函式，逐字稿每一段（memo）不會因此重繪
@@ -206,6 +227,8 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
     setUndoStack(stack => stack.slice(0, -1));
     if (entry.kind === 'delete') {
       setTranscripts(prev => [...prev, entry.segment].sort((a, b) => a.startTimeSeconds - b.startTimeSeconds));
+    } else if (entry.kind === 'text') {
+      setTranscripts(prev => revertTextChanges(prev, entry.changes));
     } else {
       setTranscripts(prev => revertSpeakerChanges(prev, entry.changes));
     }
@@ -255,6 +278,7 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
     let hints = mode === 'retryFailed' ? transcriptHintsRef.current : cleanSpeakerHints(speakerHints);
     progressClosedRef.current = false;
     requestLog.length = 0;
+    resetExhaustedModels();
     setPerfReport(null);
     const runStartedAt = performance.now();
     let decodeMs = 0;
@@ -348,13 +372,18 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
         return undefined;
       };
 
+      const quotaNote = () => {
+        const substitute = switchOnQuota ? quotaSubstitute() : null;
+        return substitute && `${modelLabel(substitute.from)} 今天的額度用完了，其餘段落改用 ${modelLabel(substitute.to)} 轉錄。`;
+      };
+
       const updateStats = () => {
         if (signal.aborted) return;
         setStats({
           totalChunks,
           processedChunks: completed.size + failed.size,
           currentAction: `轉錄中：已完成 ${completed.size} / ${totalChunks} 段（同時處理 ${inFlight} 段）`,
-          note: waitNote() ?? remainingNote(),
+          note: waitNote() ?? ([quotaNote(), remainingNote()].filter(Boolean).join('') || undefined),
         });
       };
 
@@ -363,8 +392,11 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
 
       // 3. Process chunks with a small worker pool
       const addSegments = (segments: TranscriptSegment[], chunkIndex: number, chunkEdge?: ChunkEdges) => {
-        if (chunkEdge) edgesRef.current = { ...edgesRef.current, [chunkIndex]: chunkEdge };
+        const previousEdges = edgesRef.current;
+        if (chunkEdge) edgesRef.current = { ...previousEdges, [chunkIndex]: chunkEdge };
         const edges = edgesRef.current;
+        // 沒有名單時各段分開編號，用重疊的句子對齊；有名單時名字本來就一致
+        const [before, after] = hints.length === 0 && chunkEdge ? [alignSpeakers(previousEdges), alignSpeakers(edges)] : [null, null];
         const added = segments.map(withId);
         const chunkFailed = segments.some(seg => seg.failedChunk !== undefined);
         (chunkFailed ? failed : completed).add(chunkIndex);
@@ -381,6 +413,7 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
           for (const right of [chunkIndex, chunkIndex + 1]) {
             if (edges[right - 1] && edges[right]) next = stitchBoundary(next, edges[right - 1], edges[right], right * CHUNK_DURATION);
           }
+          if (before && after) next = applyAlignment(prev, next, before, after);
           const sorted = next.sort((a, b) => a.startTimeSeconds - b.startTimeSeconds);
           const updated = removeBoundaryDuplicates(sorted, CHUNK_DURATION, totalChunks);
           if (!progressClosedRef.current) {
@@ -433,7 +466,7 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
             const range = chunkWindow(pcm.length / TRANSCRIBE_SAMPLE_RATE, i, CHUNK_DURATION, CHUNK_OVERLAP);
             const chunkBlob = pcmChunkToWav(pcm, i, CHUNK_DURATION, CHUNK_OVERLAP);
             const newSegments = await transcribeChunk(chunkBlob, apiKey, i, range.audioStart, {
-              maxRetries: 3, onRateLimited, signal, speakers: hints, ownStart: range.ownStart,
+              maxRetries: 3, onRateLimited, signal, speakers: hints, terms, switchOnQuota, ownStart: range.ownStart,
               onWait: reason => {
                 if (reason) waiting.set(i, reason);
                 else waiting.delete(i);
@@ -444,7 +477,7 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
             if (signal.aborted) return;
             onChunkSucceeded();
             // 重疊部分的句子先照時間歸前後段負責，兩段都轉好後再用文字接合
-            const raw = newSegments.map(withId);
+            const raw = newSegments.map(s => withId(hints.length > 0 ? s : { ...s, chunk: i, raw: s.speaker }));
             const owned = keepOwnedSegments(raw, range.ownStart, range.ownEnd, range.audioEnd);
             addSegments(owned, i, chunkEdges(raw, owned, range.ownStart, range.ownEnd));
           } catch (err) {
@@ -542,6 +575,6 @@ export const useTranscription = (file: File | null, apiKey: string, speakerHints
   return {
     status, isBusy, stats, transcripts, totalChunks, errorMsg, perfReport, failedCount, speakers,
     lastUndo: undoStack[undoStack.length - 1] ?? null,
-    start, stop, reset, restore, updateSegment, renameSpeaker, swapSpeakers, deleteSegment, undo,
+    start, stop, reset, restore, updateSegment, renameSpeaker, swapSpeakers, replaceText, deleteSegment, undo,
   };
 };

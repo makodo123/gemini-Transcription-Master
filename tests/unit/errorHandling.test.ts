@@ -5,6 +5,12 @@ import { quotaAdvice, isDailyQuotaError, parseGeminiError, parseAudioError, isRa
 const apiError = (code: number, message: string, status: string) =>
   new Error(`got status: ${code}. ${JSON.stringify({ error: { code, message, status } })}`);
 
+it('每個模型的額度都用完時，不再建議改選其他模型', () => {
+  const daily = '{"quotaId":"GenerateRequestsPerDay","retryDelay":"7200s"}';
+  expect(quotaAdvice(daily, '繼續轉錄')).toContain('改選其他轉錄模型');
+  expect(quotaAdvice(daily, '繼續轉錄', true)).toBe('每個轉錄模型今天的額度都已用完，大約 2 小時 0 分鐘後重置。可以等重置後按「繼續轉錄」，或改用付費方案的 API Key。');
+});
+
 describe('parseGeminiError', () => {
   it.each([429, 14290, 503, 404])('回覆不能用時附的字數（%i）不會被當成錯誤代碼', chars => {
     const error = new Error(`Gemini returned invalid JSON (model=gemini-3.6-flash, finishReason=MAX_TOKENS, blockReason=none, chars=${chars})`);

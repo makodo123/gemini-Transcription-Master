@@ -74,7 +74,8 @@ const parse = (value: unknown): SavedProgress | null => {
       : [],
     // 舊版沒有；格式不對的那幾段不用，接合時會改成照時間取捨
     edges: Object.fromEntries(Object.entries(progress.edges ?? {}).filter(([, e]) =>
-      validSegments(e?.head) && validSegments(e?.tail) && Array.isArray(e?.shown))),
+      validSegments(e?.head) && validSegments(e?.tail) && Array.isArray(e?.shown)
+      && (e.speakers === undefined || (Array.isArray(e.speakers) && e.speakers.every(s => typeof s === 'string'))))),
   };
 };
 

@@ -1,8 +1,6 @@
 import fs from 'node:fs';
-import { test, expect, meetingWav, startButton, transcribe, progressInStorage } from './helpers';
+import { test, expect, meetingWav, startButton, transcribe, progressInStorage, dailyQuota } from './helpers';
 
-const dailyQuota = { error: { code: 429, message: 'You exceeded your current quota', status: 'RESOURCE_EXHAUSTED',
-  details: [{ violations: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier' }] }] } };
 
 test('額度用完暫停時：下載前說明還有幾段沒轉錄，複製也標示', async ({ page, context, openApp, gemini, dialogs }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);

@@ -16,6 +16,8 @@ interface TranscriptRowProps {
   onPlay?: (seconds: number) => void;
   /** 播放到這一段 */
   isActive?: boolean;
+  /** 搜尋時正在看的這一句 */
+  isFound?: boolean;
   onDelete?: (index: number) => void;
 }
 
@@ -23,10 +25,12 @@ interface TranscriptRowProps {
  * 逐字稿的一段。用 memo 包起來：打字時只有正在編輯的這一段重新繪製，長會議也不會卡。
  * onUpdate 必須是穩定的函式，否則每次都會重繪。
  */
-const TranscriptRow: React.FC<TranscriptRowProps> = ({ segment, index, onUpdate, onPlay, isActive = false, onDelete }) => (
+const TranscriptRow: React.FC<TranscriptRowProps> = ({ segment, index, onUpdate, onPlay, isActive = false, isFound = false, onDelete }) => (
   <div
     data-active={isActive || undefined}
-    className={`flex gap-4 group items-start transition-colors rounded ${isActive ? 'bg-indigo-50' : 'hover:bg-slate-50/50'}`}
+    data-segment={segment.id}
+    data-found={isFound || undefined}
+    className={`flex gap-4 group items-start transition-colors rounded ${isFound ? 'bg-amber-100' : isActive ? 'bg-indigo-50' : 'hover:bg-slate-50/50'}`}
   >
     <div className="flex-shrink-0 w-28 sm:w-32 text-right pt-2 flex items-center justify-end gap-1">
       {onPlay && segment.failedChunk === undefined && (

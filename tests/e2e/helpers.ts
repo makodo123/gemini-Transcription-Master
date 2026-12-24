@@ -72,6 +72,9 @@ export const serverError = { error: { code: 500, message: 'Internal error encoun
 export const overloaded = { error: { code: 503, message: 'This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.', status: 'UNAVAILABLE' } };
 export const invalidKey = { error: { code: 400, message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT' } };
 export const quotaExceeded = { error: { code: 429, message: 'You exceeded your current quota', status: 'RESOURCE_EXHAUSTED' } };
+/** 今天的額度用完（免費方案） */
+export const dailyQuota = { error: { code: 429, message: 'You exceeded your current quota', status: 'RESOURCE_EXHAUSTED',
+  details: [{ violations: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier' }] }, { retryDelay: '7200s' }] } };
 
 export const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -91,6 +94,8 @@ export class GeminiMock {
   retired: string[] = [];
   /** 這些模型目前忙碌（503） */
   busy: string[] = [];
+  /** 這些模型今天的額度已用完（429） */
+  exhausted: string[] = [];
   /** 這些模型會把音訊擋下（沒有內容，blockReason=OTHER） */
   blocked: string[] = [];
   /** 每段送出的音訊長度（秒） */
@@ -151,6 +156,9 @@ export const test = base.extend<{ gemini: GeminiMock; dialogs: Dialogs; openApp:
         }
         if (mock.busy.includes(model)) {
           return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify(overloaded) });
+        }
+        if (mock.exhausted.includes(model)) {
+          return route.fulfill({ status: 429, contentType: 'application/json', body: JSON.stringify(dailyQuota) });
         }
         if (mock.blocked.includes(model)) {
           return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ promptFeedback: { blockReason: 'OTHER' } }) });

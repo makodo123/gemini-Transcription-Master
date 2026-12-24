@@ -1,8 +1,9 @@
 import React, { useState, useRef, useCallback, useMemo, useEffect } from 'react';
-import { FileText, FileOutput, FileDown, Loader2, Copy, Check, Users, Undo2 } from 'lucide-react';
+import { FileText, FileOutput, FileDown, Loader2, Copy, Check, Users, Undo2, Search } from 'lucide-react';
 import { TranscriptSegment } from '../types';
 import TranscriptRow from './TranscriptRow';
 import SpeakerPanel from './SpeakerPanel';
+import FindReplacePanel from './FindReplacePanel';
 import ChunkDivider from './ChunkDivider';
 import { chunkIndexOf, speakersByChunk } from '../utils/speakerSwap';
 
@@ -18,8 +19,10 @@ interface TranscriptPanelProps {
   copyNotice: string | null;
   onIncludeTimestampsChange: (value: boolean) => void;
   onRenameSpeaker: (from: string, to: string) => void;
-  /** 把某一段（每 5 分鐘）裡的兩位講者互換 */
-  onSwapSpeakers: (chunk: number, a: string, b: string) => void;
+  /** 把某一段（每 5 分鐘；toEnd：從這段到結尾）裡的兩位講者互換 */
+  onSwapSpeakers: (chunk: number, a: string, b: string, toEnd?: boolean) => void;
+  /** 逐字稿內容全部取代 */
+  onReplaceAll: (query: string, replacement: string) => void;
   onUpdateSegment: (index: number, field: keyof TranscriptSegment, value: string | number) => void;
   onDeleteSegment: (index: number) => void;
   /** 最近一次可以復原的動作說明 */
@@ -33,9 +36,21 @@ interface TranscriptPanelProps {
 /** 逐字稿結果：工具列（改講者、複製、下載）與每一段的編輯欄 */
 const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
   transcripts, totalChunks, audioUrl, isBusy, speakers, includeTimestamps, copyNotice,
-  onIncludeTimestampsChange, onRenameSpeaker, onSwapSpeakers, onUpdateSegment, onDeleteSegment, undoLabel, onUndo, onCopy, onDownloadTxt, onDownloadSrt,
+  onIncludeTimestampsChange, onRenameSpeaker, onSwapSpeakers, onReplaceAll, onUpdateSegment, onDeleteSegment, undoLabel, onUndo, onCopy, onDownloadTxt, onDownloadSrt,
 }) => {
-  const [showSpeakerPanel, setShowSpeakerPanel] = useState(false);
+  // 改講者與搜尋取代一次只開一個，畫面才不會太高
+  const [openPanel, setOpenPanel] = useState<'speakers' | 'find' | null>(null);
+  const togglePanel = (panel: 'speakers' | 'find') => {
+    setOpenPanel(open => (open === panel ? null : panel));
+    setFoundId(null);
+  };
+  // 搜尋時正在看的那一句
+  const [foundId, setFoundId] = useState<string | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const showSegment = (id: string) => {
+    setFoundId(id);
+    listRef.current?.querySelector(`[data-segment="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'center' });
+  };
   const audioRef = useRef<HTMLAudioElement>(null);
   // 瀏覽器無法播放這個檔案時（少見的格式）隱藏播放器與播放鈕
   const [playable, setPlayable] = useState(true);
@@ -88,7 +103,8 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
 
   // 每 5 分鐘一段的講者；超過一段、或這段有兩位以上講者時，在段落開頭放分隔線與「對調講者」
   const chunkSpeakers = useMemo(() => speakersByChunk(transcripts, totalChunks), [transcripts, totalChunks]);
-  const multiChunk = transcripts.some(t => chunkIndexOf(t.startTimeSeconds, totalChunks) > 0);
+  const lastChunk = transcripts.length > 0 ? chunkIndexOf(transcripts[transcripts.length - 1].startTimeSeconds, totalChunks) : 0;
+  const multiChunk = lastChunk > 0;
 
   return (
     <div className="bg-white rounded-xl shadow-lg border border-slate-200">
@@ -100,14 +116,24 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
         </h3>
         <div className="flex items-center gap-2 flex-wrap justify-end">
           <button
-            onClick={() => setShowSpeakerPanel(v => !v)}
-            aria-expanded={showSpeakerPanel}
+            onClick={() => togglePanel('speakers')}
+            aria-expanded={openPanel === 'speakers'}
             className={`text-xs sm:text-sm font-medium px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1 ${
-              showSpeakerPanel ? 'bg-indigo-100 text-indigo-800' : 'text-slate-600 hover:bg-slate-100'
+              openPanel === 'speakers' ? 'bg-indigo-100 text-indigo-800' : 'text-slate-600 hover:bg-slate-100'
             }`}
           >
             <Users className="w-4 h-4" />
             重新命名講者
+          </button>
+          <button
+            onClick={() => togglePanel('find')}
+            aria-expanded={openPanel === 'find'}
+            className={`text-xs sm:text-sm font-medium px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1 ${
+              openPanel === 'find' ? 'bg-indigo-100 text-indigo-800' : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <Search className="w-4 h-4" />
+            搜尋取代
           </button>
           <button
             onClick={onCopy}
@@ -173,9 +199,10 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
         </div>
       )}
 
-      {showSpeakerPanel && <SpeakerPanel speakers={speakers} onRename={onRenameSpeaker} />}
+      {openPanel === 'speakers' && <SpeakerPanel speakers={speakers} onRename={onRenameSpeaker} />}
+      {openPanel === 'find' && <FindReplacePanel transcripts={transcripts} isBusy={isBusy} onShow={showSegment} onReplaceAll={onReplaceAll} />}
 
-      <div className="divide-y divide-slate-100 p-4 space-y-4">
+      <div ref={listRef} className="divide-y divide-slate-100 p-4 space-y-4">
         {transcripts.map((segment, idx) => {
           const chunk = chunkIndexOf(segment.startTimeSeconds, totalChunks);
           const firstOfChunk = idx === 0 || chunkIndexOf(transcripts[idx - 1].startTimeSeconds, totalChunks) !== chunk;
@@ -183,7 +210,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
           return (
             <React.Fragment key={segment.id ?? idx}>
               {firstOfChunk && (multiChunk || speakersHere.length >= 2) && (
-                <ChunkDivider chunk={chunk} speakers={speakersHere} onSwap={onSwapSpeakers} />
+                <ChunkDivider chunk={chunk} speakers={speakersHere} canSwapToEnd={idx > 0 && chunk < lastChunk} onSwap={onSwapSpeakers} />
               )}
               <TranscriptRow
                 segment={segment}
@@ -191,6 +218,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
                 onUpdate={onUpdateSegment}
                 onPlay={canPlay ? playFrom : undefined}
                 isActive={idx === activeIndex}
+                isFound={segment.id === foundId}
                 onDelete={onDeleteSegment}
               />
             </React.Fragment>

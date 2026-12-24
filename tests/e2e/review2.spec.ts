@@ -1,7 +1,5 @@
-import { test, expect, meetingWav, startButton, continueButton, quotaExceeded } from './helpers';
+import { test, expect, meetingWav, startButton, continueButton, quotaExceeded, dailyQuota } from './helpers';
 
-const dailyQuota = { error: { code: 429, message: 'You exceeded your current quota', status: 'RESOURCE_EXHAUSTED',
-  details: [{ violations: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier' }] }] } };
 
 test('連點兩下「開始轉錄」不會馬上停止', async ({ page, openApp, gemini }) => {
   gemini.handler = async chunk => { await new Promise(r => setTimeout(r, 1000)); return [{ speaker: 'A', timestamp: '00:05', text: `第${chunk}段` }]; };
@@ -40,7 +38,7 @@ test('一段都沒完成就遇到每日額度：說「開始轉錄」，不說�
   await openApp();
   await page.setInputFiles('input[type=file]', meetingWav());
   await startButton(page).click();
-  const alert = page.getByText(/今天的額度已用完/);
+  const alert = page.getByText(/每個轉錄模型今天的額度都已用完/);
   await expect(alert).toBeVisible({ timeout: 30_000 });
   await expect(alert).toContainText('按「開始轉錄」');
   await expect(alert).not.toContainText('已保存');
@@ -52,7 +50,7 @@ test('完成一段後遇到每日額度：說「繼續轉錄」與已保存，�
   await openApp();
   await page.setInputFiles('input[type=file]', meetingWav());
   await startButton(page).click();
-  const alert = page.getByText(/今天的額度已用完/);
+  const alert = page.getByText(/每個轉錄模型今天的額度都已用完/);
   await expect(alert).toBeVisible({ timeout: 30_000 });
   await expect(alert).toContainText('按「繼續轉錄」');
   await expect(alert).toContainText('已完成的段落都已保存');

@@ -9,6 +9,9 @@ export interface TranscriptSegment {
   timeEdited?: boolean;
   /** 轉錄失敗的佔位段落所屬的片段編號；重試時依此找出要重送的片段 */
   failedChunk?: number;
+  /** 沒填講者名單時：這句是第幾段轉出來的、當時的標籤，用來對齊前後段的講者 */
+  chunk?: number;
+  raw?: string;
 }
 
 export interface ProcessingStats {

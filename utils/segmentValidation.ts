@@ -8,7 +8,9 @@ export const isValidSegment = (value: unknown): value is TranscriptSegment => {
     && typeof s.text === 'string'
     && typeof s.startTimeSeconds === 'number' && Number.isFinite(s.startTimeSeconds)
     && (s.id === undefined || typeof s.id === 'string')
-    && (s.failedChunk === undefined || Number.isInteger(s.failedChunk));
+    && (s.failedChunk === undefined || Number.isInteger(s.failedChunk))
+    && (s.chunk === undefined || Number.isInteger(s.chunk))
+    && (s.raw === undefined || typeof s.raw === 'string');
 };
 
 /** 全部段落格式正確才採用；壞掉一段就整份不用，避免顯示殘缺的逐字稿 */

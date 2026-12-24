@@ -1,11 +1,20 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach } from 'vitest';
-import { loadModelChoice, saveModelChoice } from '../../utils/modelChoice';
+import { loadModelChoice, loadQuotaSwitch, saveModelChoice, saveQuotaSwitch } from '../../utils/modelChoice';
 import { MODEL_NAME } from '../../services/geminiService';
 
 beforeEach(() => localStorage.clear());
 
 describe('modelChoice', () => {
+  it('額度用完自動換模型：預設開啟，關閉後記得', () => {
+    expect(loadQuotaSwitch()).toBe(true);
+    saveQuotaSwitch(false);
+    expect(loadQuotaSwitch()).toBe(false);
+    saveQuotaSwitch(true);
+    expect(loadQuotaSwitch()).toBe(true);
+    expect(localStorage.length).toBe(0);
+  });
+
   it('沒選過是預設；選了之後讀得回來', () => {
     expect(loadModelChoice()).toBe(MODEL_NAME);
     saveModelChoice('gemini-3.8-flash');

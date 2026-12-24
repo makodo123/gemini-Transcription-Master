@@ -11,10 +11,10 @@ export const chunkIndexOf = (seconds: number, totalChunks = Infinity) =>
 /** 一段逐字稿的講者從 from 改成 to；復原時只改回還是 to 的段落 */
 export interface SpeakerChange { id: string; from: string; to: string }
 
-/** 第 chunk 段裡 a、b 兩位講者互換時，要改哪些段落 */
-export const swapSpeakersInChunk = (segments: TranscriptSegment[], chunk: number, a: string, b: string, totalChunks?: number): SpeakerChange[] =>
+/** 第 chunk 段（toEnd：從這段到結尾）裡 a、b 兩位講者互換時，要改哪些段落 */
+export const swapSpeakersInChunk = (segments: TranscriptSegment[], chunk: number, a: string, b: string, totalChunks?: number, toEnd = false): SpeakerChange[] =>
   a === b ? [] : segments
-    .filter(s => s.failedChunk === undefined && chunkIndexOf(s.startTimeSeconds, totalChunks) === chunk && (s.speaker === a || s.speaker === b))
+    .filter(s => s.failedChunk === undefined && (toEnd ? chunkIndexOf(s.startTimeSeconds, totalChunks) >= chunk : chunkIndexOf(s.startTimeSeconds, totalChunks) === chunk) && (s.speaker === a || s.speaker === b))
     .map(s => ({ id: s.id!, from: s.speaker, to: s.speaker === a ? b : a }));
 
 export const applySpeakerChanges = (segments: TranscriptSegment[], changes: SpeakerChange[]): TranscriptSegment[] => {

@@ -14,7 +14,8 @@ import { loadSpeedHistory } from './utils/speedHistory';
 import { toPlainText, baseFileName, downloadText } from './utils/transcriptExport';
 import { saveLastTranscript, loadLastTranscript, clearLastTranscript } from './utils/transcriptStore';
 import { loadSpeakerHints, saveSpeakerHints } from './utils/speakerHints';
-import { loadModelChoice, saveModelChoice } from './utils/modelChoice';
+import { loadModelChoice, loadQuotaSwitch, saveModelChoice, saveQuotaSwitch } from './utils/modelChoice';
+import { loadTerms, parseTerms, saveTerms } from './utils/terms';
 import { loadApiKey, saveApiKey, clearApiKey } from './utils/apiKeyStorage';
 import { CHUNK_DURATION, MAX_CONCURRENCY } from './constants';
 
@@ -65,7 +66,20 @@ function App() {
     setModel(next);
   };
 
-  const transcription = useTranscription(file, apiKey, speakerHints);
+  const [quotaSwitch, setQuotaSwitch] = useState(loadQuotaSwitch);
+  const changeQuotaSwitch = (on: boolean) => {
+    saveQuotaSwitch(on);
+    setQuotaSwitch(on);
+  };
+
+  // 轉錄前填的專有名詞，記在這台裝置上
+  const [terms, setTerms] = useState(loadTerms);
+  const changeTerms = (text: string) => {
+    saveTerms(text);
+    setTerms(text);
+  };
+
+  const transcription = useTranscription(file, apiKey, speakerHints, { terms: parseTerms(terms), switchOnQuota: quotaSwitch });
   // 原始音檔的網址，讓逐字稿可以點時間播放；換檔時釋放舊的
   const audioUrl = useMemo(() => (file ? URL.createObjectURL(file) : null), [file]);
   useEffect(() => () => { if (audioUrl) URL.revokeObjectURL(audioUrl); }, [audioUrl]);
@@ -361,6 +375,10 @@ function App() {
             speakerHintsApplyNextTime={transcripts.length > 0}
             model={model}
             onModelChange={changeModel}
+            quotaSwitch={quotaSwitch}
+            onQuotaSwitchChange={changeQuotaSwitch}
+            terms={terms}
+            onTermsChange={changeTerms}
             onSelectFile={selectFile}
             onDiscardPending={discardPending}
             onStart={handleStart}
@@ -394,6 +412,7 @@ function App() {
             onIncludeTimestampsChange={setIncludeTimestamps}
             onRenameSpeaker={transcription.renameSpeaker}
             onSwapSpeakers={transcription.swapSpeakers}
+            onReplaceAll={transcription.replaceText}
             onUpdateSegment={transcription.updateSegment}
             onDeleteSegment={transcription.deleteSegment}
             undoLabel={transcription.lastUndo?.label ?? null}

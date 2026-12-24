@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import { Upload, FileAudio, Play, StopCircle, RefreshCw, Info, History, AlertCircle } from 'lucide-react';
 import { AppStatus, SpeakerHint } from '../types';
 import SpeakerHintsEditor from './SpeakerHintsEditor';
+import TermsEditor from './TermsEditor';
 import ModelSelect from './ModelSelect';
 import { formatTime, FILE_PICKER_ACCEPT } from '../utils/audioUtils';
 import { CHUNK_DURATION } from '../constants';
@@ -34,6 +35,12 @@ interface UploadCardProps {
   /** 轉錄用的模型 */
   model: string;
   onModelChange: (model: string) => void;
+  /** 今天的額度用完時，自動改用其他模型 */
+  quotaSwitch: boolean;
+  onQuotaSwitchChange: (on: boolean) => void;
+  /** 轉錄前填的專有名詞 */
+  terms: string;
+  onTermsChange: (terms: string) => void;
   onSelectFile: (file: File) => void;
   onDiscardPending: (target: ProgressSummary) => void;
   onStart: () => void;
@@ -46,7 +53,7 @@ interface UploadCardProps {
 /** 上傳區：未完成進度提醒、選檔（點擊、拖曳、鍵盤）、音檔資訊與開始／停止按鈕 */
 const UploadCard: React.FC<UploadCardProps> = ({
   file, fileDuration, fileEstimate, status, isBusy, canStart, startLabel, failedCount,
-  pendingForFile, pendingOthers, fileError, speakerHints, onSpeakerHintsChange, speakerHintsFromBefore, speakerHintsApplyNextTime, model, onModelChange, onSelectFile, onDiscardPending, onStart, onStartOver, onRetryFailed, onStop,
+  pendingForFile, pendingOthers, fileError, speakerHints, onSpeakerHintsChange, speakerHintsFromBefore, speakerHintsApplyNextTime, model, onModelChange, quotaSwitch, onQuotaSwitchChange, terms, onTermsChange, onSelectFile, onDiscardPending, onStart, onStartOver, onRetryFailed, onStop,
 }) => {
   const [isDragging, setIsDragging] = useState(false);
   // 開始、停止、重試按鈕在同一個位置互相取代：連點兩下時，第二下會按到剛換上的按鈕（例如一開始就停止）。
@@ -181,7 +188,9 @@ const UploadCard: React.FC<UploadCardProps> = ({
          onChange={onSpeakerHintsChange}
        />
 
-       <ModelSelect value={model} disabled={isBusy} onChange={onModelChange} />
+       <TermsEditor value={terms} disabled={isBusy} applyNextTime={speakerHintsApplyNextTime && !isBusy} onChange={onTermsChange} />
+
+       <ModelSelect value={model} disabled={isBusy} onChange={onModelChange} quotaSwitch={quotaSwitch} onQuotaSwitchChange={onQuotaSwitchChange} />
 
        <p className="mt-3 text-xs text-slate-600 flex items-start gap-1.5">
          <Info className="w-3.5 h-3.5 mt-px shrink-0" />
