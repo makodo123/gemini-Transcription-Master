@@ -20,6 +20,11 @@ const framed = (() => {
   }
 })();
 
+// 安裝成 App、離線開啟、接收分享的錄音；開發時不啟用，才不會看到舊的檔案
+if (import.meta.env.PROD && !framed && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(error => console.warn('Service worker unavailable:', error));
+}
+
 root.render(
   framed ? (
     <p style={{ padding: 24, fontFamily: 'system-ui, sans-serif' }}>

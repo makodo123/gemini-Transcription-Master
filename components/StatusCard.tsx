@@ -2,6 +2,7 @@ import React from 'react';
 import { Loader2, CheckCircle2, Circle, FileText } from 'lucide-react';
 import { AppStatus, ProcessingStats } from '../types';
 import { PerfReport } from '../hooks/useTranscription';
+import { isTouchDevice } from '../utils/device';
 
 interface StatusCardProps {
   status: AppStatus;
@@ -76,6 +77,9 @@ const StatusCard: React.FC<StatusCardProps> = ({
             {/* 進行中每秒都在變，不逐次朗讀；停止、完成、出錯時讀一次 */}
             <span aria-live={isBusy ? 'off' : 'polite'}>{stats.currentAction || '準備中…'}</span>
          </div>
+         {isBusy && isTouchDevice() && (
+           <p className="text-sm text-slate-600 mb-2">請讓這個畫面留在最前面；切到別的 App 或鎖定螢幕可能會中斷，已完成的段落會保留。</p>
+         )}
          {stats.note && <p className="text-sm text-slate-600 mb-2">{stats.note}</p>}
          {stats.totalChunks > 0 && (
            <div

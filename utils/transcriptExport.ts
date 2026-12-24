@@ -1,5 +1,6 @@
 import { TranscriptSegment } from '../types';
 import { formatTime } from './audioUtils';
+import { isInstalled, isIos } from './device';
 
 /** 「講者: 」前綴；講者欄是空的就只輸出內容，不留冒號 */
 export const speakerPrefix = (speaker: string) => (speaker.trim() ? `${speaker}: ` : '');
@@ -18,13 +19,28 @@ export const baseFileName = (fileName: string | undefined): string => {
   return lastDot <= 0 ? fileName : fileName.substring(0, lastDot);
 };
 
-/** 讓瀏覽器下載一個 UTF-8 文字檔 */
-export const downloadText = (fileName: string, content: string): void => {
-  const url = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }));
+/** 讓瀏覽器下載一個 UTF-8 文字檔；回傳有沒有帶走（使用者取消分享時是 false） */
+export const downloadText = async (fileName: string, content: string): Promise<boolean> => {
+  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+  // 安裝在 iPhone 上時沒有下載列，下載的檔案不容易找到：改用系統的分享選單，可以存到「檔案」或傳給別人
+  if (isIos() && isInstalled()) {
+    const files = [new File([blob], fileName, { type: 'text/plain' })];
+    if (navigator.canShare?.({ files })) {
+      try {
+        await navigator.share({ files });
+        return true;
+      } catch (error) {
+        if ((error as Error).name === 'AbortError') return false;
+        console.warn('Share failed, downloading instead:', error);
+      }
+    }
+  }
+  const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = fileName;
   a.click();
   // 馬上釋放的話，有些瀏覽器還沒開始下載就讀不到內容
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  return true;
 };

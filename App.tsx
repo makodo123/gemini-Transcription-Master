@@ -5,9 +5,11 @@ import ApiKeyModal from './components/ApiKeyModal';
 import AppHeader from './components/AppHeader';
 import UploadCard from './components/UploadCard';
 import StatusCard from './components/StatusCard';
+import InstallApp from './components/InstallApp';
 import SummaryCard from './components/SummaryCard';
 import TranscriptPanel from './components/TranscriptPanel';
 import { useSummary } from './hooks/useSummary';
+import { useWakeLock } from './hooks/useWakeLock';
 import { useTranscription } from './hooks/useTranscription';
 import { resetModelSelection, setPreferredModel, validateApiKey } from './services/geminiService';
 import { clearProgress, listProgress, ProgressSummary, PROGRESS_KEY_PREFIX } from './utils/progressStorage';
@@ -15,6 +17,7 @@ import { findRunning } from './utils/runLock';
 import { loadSpeedHistory } from './utils/speedHistory';
 import { toPlainText, baseFileName, downloadText } from './utils/transcriptExport';
 import { saveLastTranscript, loadLastTranscript, clearLastTranscript } from './utils/transcriptStore';
+import { openedByShare, takeSharedFile } from './utils/sharedFile';
 import { toSummaryText } from './utils/summaryText';
 import { loadSpeakerHints, saveSpeakerHints } from './utils/speakerHints';
 import { loadModelChoice, loadQuotaSwitch, saveModelChoice, saveQuotaSwitch } from './utils/modelChoice';
@@ -258,6 +261,17 @@ function App() {
     });
   };
 
+  // 從其他 App 分享錄音過來：直接選好，使用者只要按「開始轉錄」
+  useEffect(() => {
+    if (!openedByShare()) return;
+    takeSharedFile().then(shared => {
+      if (shared) selectFile(shared);
+      else setFileError('沒有收到分享的檔案，可能是手機空間不足。請直接在這裡選擇檔案。');
+    });
+  }, []);
+
+  useWakeLock(isBusy || summaryState.isLoading);
+
   // 選檔後的長度、段數與預估時間；預估依這台裝置上次的轉錄速度
   const fileEstimate = useMemo(() => {
     if (fileDuration === null) return null;
@@ -311,11 +325,10 @@ function App() {
   const exportable = () => transcripts.filter(t => t.failedChunk === undefined);
 
   // 內容不完整（還沒轉完、有失敗的段落）時先提醒
-  const downloadFile = (extension: string, content: () => string) => {
+  const downloadFile = async (extension: string, content: () => string) => {
     if (missing && !window.confirm(`還有 ${missing}，下載的檔案會缺少這些段落。\n\n仍要下載嗎？`)) return;
     // 找回的逐字稿還沒選音檔時，沿用保存時的原檔名
-    downloadText(`${baseFileName(file?.name ?? restoredFrom?.fileName)}.${extension}`, content());
-    setExportedTranscripts(transcripts);
+    if (await downloadText(`${baseFileName(file?.name ?? restoredFrom?.fileName)}.${extension}`, content())) setExportedTranscripts(transcripts);
   };
 
   const noticeTimerRef = useRef<number | undefined>(undefined);
@@ -361,9 +374,8 @@ function App() {
     if (copied) setExportedSummary(summary);
     return copied;
   };
-  const downloadSummary = () => {
-    downloadText(`${baseFileName(file?.name ?? restoredFrom?.fileName)}-摘要.txt`, toSummaryText(summary!));
-    setExportedSummary(summary);
+  const downloadSummary = async () => {
+    if (await downloadText(`${baseFileName(file?.name ?? restoredFrom?.fileName)}-摘要.txt`, toSummaryText(summary!))) setExportedSummary(summary);
   };
   const summaryBlocked = isBusy ? '轉錄完成或停止後才能產生摘要。'
     : !apiKey ? '請先按右上角的「設定 API Key」，才能產生摘要。'
@@ -485,6 +497,7 @@ function App() {
       </main>
 
       <footer className="w-full max-w-4xl mt-10 pt-4 border-t border-slate-200 text-sm text-slate-500 flex flex-wrap gap-x-4 gap-y-1">
+        <InstallApp />
         <a href={`${REPO_URL}#readme`} target="_blank" rel="noreferrer" className="hover:text-indigo-600 hover:underline">使用說明</a>
         <a href={`${REPO_URL}/issues`} target="_blank" rel="noreferrer" className="hover:text-indigo-600 hover:underline">回報問題</a>
       </footer>
