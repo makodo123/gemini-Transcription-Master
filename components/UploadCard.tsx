@@ -11,6 +11,8 @@ import { ProgressSummary } from '../utils/progressStorage';
 
 interface UploadCardProps {
   file: File | null;
+  /** 從其他 App 分享過來的，不是在這裡選的 */
+  isShared: boolean;
   /** 已經有逐字稿或正在轉錄：可以收成一行，把畫面讓給逐字稿 */
   canCollapse: boolean;
   fileDuration: number | null;
@@ -55,7 +57,7 @@ interface UploadCardProps {
 
 /** 上傳區：未完成進度提醒、選檔（點擊、拖曳、鍵盤）、音檔資訊與開始／停止按鈕 */
 const UploadCard: React.FC<UploadCardProps> = ({
-  file, canCollapse, fileDuration, fileEstimate, status, isBusy, canStart, startLabel, failedCount,
+  file, isShared, canCollapse, fileDuration, fileEstimate, status, isBusy, canStart, startLabel, failedCount,
   pendingForFile, pendingOthers, fileError, speakerHints, onSpeakerHintsChange, speakerHintsFromBefore, speakerHintsApplyNextTime, model, onModelChange, quotaSwitch, onQuotaSwitchChange, terms, onTermsChange, onSelectFile, onDiscardPending, onStart, onStartOver, onRetryFailed, onStop,
 }) => {
   const [isDragging, setIsDragging] = useState(false);
@@ -238,6 +240,13 @@ const UploadCard: React.FC<UploadCardProps> = ({
          音訊會在您的瀏覽器中切成每 {CHUNK_DURATION / 60} 分鐘一段，直接傳送給 Google Gemini 轉錄。使用免費方案的 API Key 時，Google 可能會用送出的內容改進產品；內容涉及機密請改用付費方案的 API Key。
        </p>
        </div>
+
+       {isShared && !canCollapse && (
+         <p role="status" className="mt-3 text-sm text-slate-600 flex items-start gap-1.5">
+           <Info className="w-4 h-4 mt-0.5 shrink-0" />
+           這個檔案是從其他地方分享過來的，請確認是您要轉錄的錄音。
+         </p>
+       )}
 
        {fileError && (
          <p role="alert" className="mt-3 text-sm text-red-600 flex items-start gap-1.5">

@@ -58,13 +58,17 @@ export interface ChunkEdges {
 // 模型標的時間實測可能差十幾秒，範圍要比重疊的 10 秒大
 const HEAD_SECONDS = 25;
 const TAIL_SECONDS = 40;
+// 切點附近正常只有一二十句。模型偶爾會重複輸出上千句一樣的話，全部拿來兩兩比對會讓畫面卡住
+const MAX_EDGE_SEGMENTS = 80;
 
 export const chunkEdges = (segments: TranscriptSegment[], owned: TranscriptSegment[], ownStart: number, ownEnd: number): ChunkEdges => {
   const headEnd = segments.findIndex(s => s.startTimeSeconds >= ownStart + HEAD_SECONDS);
-  const head = headEnd === -1 ? segments : segments.slice(0, headEnd);
-  const rest = segments.slice(head.length);
+  const allHead = headEnd === -1 ? segments : segments.slice(0, headEnd);
+  const rest = segments.slice(allHead.length);
   const tailStart = rest.findIndex(s => s.startTimeSeconds >= ownEnd - TAIL_SECONDS);
-  const tail = tailStart === -1 ? [] : rest.slice(tailStart);
+  // 只留最靠近切點的
+  const head = allHead.slice(0, MAX_EDGE_SEGMENTS);
+  const tail = tailStart === -1 ? [] : rest.slice(tailStart).slice(-MAX_EDGE_SEGMENTS);
   const inEdges = new Set([...head, ...tail].map(s => s.id));
   return { head, tail, shown: owned.flatMap(s => s.id && inEdges.has(s.id) ? [s.id] : []), speakers: [...new Set(segments.map(s => s.speaker))] };
 };

@@ -81,6 +81,16 @@ describe('用文字接合前後兩段', () => {
     expect(texts(result).slice(1)).toEqual(['變成金黃色這樣，看得出來嗎清楚嗎', 'OK。', '接下來換我動手試試看，謝謝老師。']);
   });
 
+  it('模型重複輸出上千句時，不會卡住，也不會弄丟句子', () => {
+    const loop = (from: number): Row[] => Array.from({ length: 3000 }, (_, i) => [from, `好的那我們就這樣決定了謝謝${i % 7}`]);
+    const started = performance.now();
+    const result = join([[10, '開頭的內容'], ...loop(296)], [...loop(300), [340, '後面的內容']]);
+    expect(performance.now() - started).toBeLessThan(2000);
+    expect(result.length).toBeGreaterThan(2900);
+    expect(texts(result)[0]).toBe('開頭的內容');
+    expect(texts(result).at(-1)).toBe('後面的內容');
+  });
+
   it('只有一邊轉到的句子保留', () => {
     const result = join(
       [[290, '你下班之後喜歡做什麼？'], [293, '這句只有前一段聽到了'], [299, HIKING]],

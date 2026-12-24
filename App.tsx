@@ -261,11 +261,16 @@ function App() {
     });
   };
 
+  // 目前的檔案是從別的地方分享過來的：不是使用者在這裡選的，請使用者確認
+  const [sharedFile, setSharedFile] = useState<File | null>(null);
   // 從其他 App 分享錄音過來：直接選好，使用者只要按「開始轉錄」
   useEffect(() => {
     if (!openedByShare()) return;
     takeSharedFile().then(shared => {
-      if (shared) selectFile(shared);
+      if (shared) {
+        selectFile(shared);
+        setSharedFile(shared);
+      }
       else setFileError('沒有收到分享的檔案，可能是手機空間不足。請直接在這裡選擇檔案。');
     });
   }, []);
@@ -414,6 +419,7 @@ function App() {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <UploadCard
             file={file}
+            isShared={!!file && file === sharedFile}
             canCollapse={!!file && (isBusy || transcripts.length > 0)}
             fileDuration={fileDuration}
             fileEstimate={fileEstimate}

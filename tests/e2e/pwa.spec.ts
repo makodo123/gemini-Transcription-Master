@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import http from 'node:http';
+import { AddressInfo } from 'node:net';
 import { Page } from '@playwright/test';
 import { test, expect, meetingWav, startButton, transcribe, download } from './helpers';
 
@@ -62,11 +64,35 @@ test.describe('安裝與離線', () => {
     const wav = fs.readFileSync(meetingWav());
     await share(page, { name: '語音 會議(1).wav', type: 'audio/wav', bytes: [...wav.subarray(0, 44 + 16000 * 5)] });
     await expect(page.getByText('語音 會議(1).wav')).toBeVisible();
+    await expect(page.getByText(/從其他地方分享過來的，請確認/)).toBeVisible();
     expect(new URL(page.url()).search).toBe('');
     await expect.poll(() => leftovers(page)).toBe(0);
     await startButton(page).click();
     await expect(page.getByText('完成！', { exact: true })).toBeVisible({ timeout: 30_000 });
     expect(gemini.requests).toHaveLength(1);
+  });
+
+  test('別的網站偽造的分享不收', async ({ page }) => {
+    await ready(page);
+    const server = http.createServer((_, response) => {
+      response.setHeader('content-type', 'text/html; charset=utf-8');
+      response.end('<form method="post" enctype="multipart/form-data" action="http://localhost:4173/gemini-Transcription-Master/share-target"><input type="file" name="file"></form>');
+    });
+    await new Promise<void>(resolve => server.listen(0, resolve));
+    try {
+      await page.goto(`http://localhost:${(server.address() as AddressInfo).port}/`);
+      await page.evaluate(() => {
+        const data = new DataTransfer();
+        data.items.add(new File([new Uint8Array(1000)], '假的會議.m4a', { type: 'audio/mp4' }));
+        document.querySelector('input')!.files = data.files;
+        document.querySelector('form')!.submit();
+      });
+      await expect(page.getByRole('alert')).toContainText('沒有收到分享的檔案');
+      await expect(page.getByText('假的會議.m4a')).toHaveCount(0);
+      expect(await leftovers(page)).toBe(0);
+    } finally {
+      server.close();
+    }
   });
 
   test('分享時沒有檔案，或不是錄音：說明原因；重新整理後不再出現', async ({ page }) => {
