@@ -62,7 +62,7 @@ test('手機上只固定播放器，工具列跟著捲走', async ({ page, openA
   await page.setViewportSize({ width: 390, height: 844 });
   await openApp();
   await transcribe(page);
-  await page.mouse.wheel(0, 4000);
+  await page.evaluate(() => window.scrollTo(0, 4000));
   const player = page.getByLabel('原始音檔');
   await expect.poll(() => player.evaluate(a => a.getBoundingClientRect().top)).toBeLessThan(40);
   expect(await page.getByRole('button', { name: '下載', exact: true }).evaluate(b => b.getBoundingClientRect().bottom)).toBeLessThan(0);
@@ -72,7 +72,7 @@ test('桌機上工具列與播放器都固定，播放器在工具列下方', as
   gemini.handler = chunk => Array.from({ length: 30 }, (_, i) => ({ speaker: 'A', timestamp: `00:${String(i).padStart(2, '0')}`, text: `第${chunk}段第${i}句` }));
   await openApp();
   await transcribe(page);
-  await page.mouse.wheel(0, 4000);
+  await page.evaluate(() => window.scrollTo(0, 4000));
   const downloadBottom = () => page.getByRole('button', { name: '下載', exact: true }).evaluate(b => b.getBoundingClientRect().bottom);
   await expect.poll(downloadBottom).toBeGreaterThan(0);
   const playerTop = await page.getByLabel('原始音檔').evaluate(a => a.getBoundingClientRect().top);

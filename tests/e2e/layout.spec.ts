@@ -27,7 +27,7 @@ test('逐字稿跟著頁面捲動，工具列固定在頂端', async ({ page, op
   const list = page.locator('.divide-y');
   expect(await list.evaluate(el => [getComputedStyle(el).overflowY, getComputedStyle(el).maxHeight])).toEqual(['visible', 'none']);
 
-  await page.mouse.wheel(0, 3000);
+  await page.evaluate(() => window.scrollTo(0, 3000));
   await expect.poll(() => page.getByRole('button', { name: '下載', exact: true }).evaluate(b => b.getBoundingClientRect().top))
     .toBeLessThan(80);
   expect(await page.getByRole('button', { name: '下載', exact: true }).evaluate(b => b.getBoundingClientRect().top)).toBeGreaterThanOrEqual(0);
