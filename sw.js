@@ -41,6 +41,8 @@ const openPage = async event => {
 /** 其他 App 分享過來的錄音：先放著，打開首頁後由網頁取走並刪除 */
 const receiveShare = async request => {
   try {
+    // 系統的分享沒有來源網頁；從別的網站送來的是偽造的，不收
+    if (/^https?:/.test(request.referrer) && !request.referrer.startsWith(self.location.origin)) throw new Error('Cross-site share rejected');
     const file = (await request.formData()).get('file');
     if (!(file instanceof File)) throw new Error('No file shared');
     await (await caches.open(SHARED)).put(SHARED_FILE, new Response(file, {
