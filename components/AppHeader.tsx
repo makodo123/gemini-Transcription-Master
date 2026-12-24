@@ -16,7 +16,7 @@ const AppHeader: React.FC<AppHeaderProps> = ({ apiKey, onOpenKeySettings }) => (
         </span>
         Gemini 逐字稿大師
       </h1>
-      <p className="text-slate-500 mt-2">上傳錄音，自動產生逐字稿與 SRT 字幕檔</p>
+      <p className="text-slate-500 mt-2">上傳錄音，自動產生逐字稿、SRT 字幕檔與會議摘要</p>
     </div>
     <button
       onClick={onOpenKeySettings}

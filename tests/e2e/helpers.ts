@@ -102,6 +102,9 @@ export class GeminiMock {
   readonly audioSeconds: Record<number, number> = {};
   /** false：handler 回傳的時間已是「從送出的音訊開頭算」，不再補上重疊秒數 */
   shiftTimestamps = true;
+  /** 產生摘要時送出的指示與回應 */
+  readonly summaryPrompts: string[] = [];
+  summary: object | 'hang' | { error: { code: number; message: string; status: string } } = { overview: '', points: [], decisions: [], todos: [], questions: [] };
   handler: (chunk: number) => GeminiReply | Promise<GeminiReply> =
     chunk => [{ speaker: '講者 1', timestamp: '00:05', text: `第${chunk}段` }];
 }
@@ -164,6 +167,12 @@ export const test = base.extend<{ gemini: GeminiMock; dialogs: Dialogs; openApp:
           return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ promptFeedback: { blockReason: 'OTHER' } }) });
         }
         const body = JSON.parse(route.request().postData() ?? '{}');
+        if (!body.contents[0].parts[0].inlineData) {
+          mock.summaryPrompts.push(body.contents[0].parts[0].text);
+          if (mock.summary === 'hang') return;
+          if ('error' in (mock.summary as object)) return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify(mock.summary) });
+          return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ candidates: [{ content: { role: 'model', parts: [{ text: JSON.stringify(mock.summary) }] } }] }) });
+        }
         const audio = body.contents[0].parts[0].inlineData.data;
         const chunk = chunkOf(audio);
         mock.requests.push(chunk);

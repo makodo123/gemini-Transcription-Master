@@ -14,6 +14,27 @@ export interface TranscriptSegment {
   raw?: string;
 }
 
+/** 摘要裡的一項 */
+export interface SummaryItem {
+  text: string;
+  /** 出自錄音的第幾秒；對不到逐字稿時沒有 */
+  time?: number;
+  /** 待辦事項：負責的人、期限；沒提到就沒有 */
+  owner?: string;
+  due?: string;
+}
+
+export interface Summary {
+  overview: string;
+  points: SummaryItem[];
+  decisions: SummaryItem[];
+  todos: SummaryItem[];
+  /** 提出了但還沒有結論的問題 */
+  questions: SummaryItem[];
+  /** 依哪一版逐字稿產生的；逐字稿改過就對不上 */
+  basis: string;
+}
+
 export interface ProcessingStats {
   totalChunks: number;
   processedChunks: number;

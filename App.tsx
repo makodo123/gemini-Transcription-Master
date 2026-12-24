@@ -1,11 +1,13 @@
 import { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { getChunkCountForDuration, getAudioDuration, generateSrtContent, isMediaFile } from './utils/audioUtils';
-import { AppStatus, TranscriptSegment, SpeakerHint } from './types';
+import { AppStatus, TranscriptSegment, SpeakerHint, Summary } from './types';
 import ApiKeyModal from './components/ApiKeyModal';
 import AppHeader from './components/AppHeader';
 import UploadCard from './components/UploadCard';
 import StatusCard from './components/StatusCard';
+import SummaryCard from './components/SummaryCard';
 import TranscriptPanel from './components/TranscriptPanel';
+import { useSummary } from './hooks/useSummary';
 import { useTranscription } from './hooks/useTranscription';
 import { resetModelSelection, setPreferredModel, validateApiKey } from './services/geminiService';
 import { clearProgress, listProgress, ProgressSummary, PROGRESS_KEY_PREFIX } from './utils/progressStorage';
@@ -13,6 +15,7 @@ import { findRunning } from './utils/runLock';
 import { loadSpeedHistory } from './utils/speedHistory';
 import { toPlainText, baseFileName, downloadText } from './utils/transcriptExport';
 import { saveLastTranscript, loadLastTranscript, clearLastTranscript } from './utils/transcriptStore';
+import { toSummaryText } from './utils/summaryText';
 import { loadSpeakerHints, saveSpeakerHints } from './utils/speakerHints';
 import { loadModelChoice, loadQuotaSwitch, saveModelChoice, saveQuotaSwitch } from './utils/modelChoice';
 import { loadTerms, parseTerms, saveTerms } from './utils/terms';
@@ -85,6 +88,19 @@ function App() {
   useEffect(() => () => { if (audioUrl) URL.revokeObjectURL(audioUrl); }, [audioUrl]);
   const { status, isBusy, transcripts, failedCount } = transcription;
   const hasUnexported = transcripts.length > 0 && transcripts !== exportedTranscripts;
+  const { summary, ...summaryState } = useSummary(transcripts, apiKey, quotaSwitch);
+  // 最後一次下載或複製的摘要；和目前的不同，代表還沒帶走
+  const [exportedSummary, setExportedSummary] = useState<Summary | null>(null);
+  const unsaved = [hasUnexported && '逐字稿', summary && summary !== exportedSummary && '摘要'].filter(Boolean).join('和');
+  const hasUnsaved = unsaved !== '';
+  // 從摘要點了哪個時間
+  const [jumpTo, setJumpTo] = useState<{ seconds: number } | null>(null);
+  /** 換了一份逐字稿：摘要也跟著清掉，或換成一起保存的那一份 */
+  const replaceSummary = (next?: Summary) => {
+    summaryState.replace(next);
+    setExportedSummary(null);
+    setJumpTo(null);
+  };
   // 逐字稿全部刪掉時還要能按「復原」，面板不能跟著消失
   const showTranscriptPanel = transcripts.length > 0 || !!transcription.lastUndo;
   const sameFile = (a: { fileName: string; fileSize: number } | null, b: { fileName: string; fileSize: number } | null) =>
@@ -150,14 +166,14 @@ function App() {
 
   // 轉錄中、或有還沒下載的逐字稿時，關閉或重新整理頁面前先提醒
   useEffect(() => {
-    if (!isBusy && !hasUnexported) return;
+    if (!isBusy && !hasUnsaved) return;
     const warn = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = '';
     };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [isBusy, hasUnexported]);
+  }, [isBusy, hasUnsaved]);
 
   // 逐字稿有變動就自動保存（停一秒再存，打字時不會一直寫入）
   const transcriptOwner = currentFile ?? restoredFrom;
@@ -169,13 +185,13 @@ function App() {
     };
     const save = () => {
       cancel();
-      saveLastTranscript(transcriptOwner.fileName, transcriptOwner.fileSize, transcripts, transcription.totalChunks);
+      saveLastTranscript(transcriptOwner.fileName, transcriptOwner.fileSize, transcripts, transcription.totalChunks, summary ?? undefined);
     };
     const timer = setTimeout(save, 1000);
     // 這一秒內就關掉頁面：馬上存，否則剛轉錄完成（進度已清除）的逐字稿會整份消失
     window.addEventListener('pagehide', save);
     return cancel;
-  }, [transcripts, transcription.totalChunks, transcriptOwner?.fileName, transcriptOwner?.fileSize]);
+  }, [transcripts, summary, transcription.totalChunks, transcriptOwner?.fileName, transcriptOwner?.fileSize]);
 
   // 畫面上沒有逐字稿時（例如換了新檔案），重新讀取保存的那一份，提供找回
   const hasTranscripts = transcripts.length > 0;
@@ -187,6 +203,7 @@ function App() {
     if (!savedTranscript) return;
     if (transcripts.length > 0 && !confirmDiscard('打開上次的逐字稿')) return;
     transcription.restore(savedTranscript.transcripts, savedTranscript.totalChunks);
+    replaceSummary(savedTranscript.summary);
     setRestoredFrom({ fileName: savedTranscript.fileName, fileSize: savedTranscript.fileSize });
     setFile(null);
     selectedFileRef.current = null;
@@ -203,8 +220,8 @@ function App() {
 
   /** 會清掉目前逐字稿的動作先確認；已下載且沒再修改就不用問 */
   const confirmDiscard = (action: string, extra = '') =>
-    !hasUnexported ||
-    window.confirm(`${action}會清除目前的逐字稿${extra}。\n\n這份逐字稿還沒下載，您做的修改也會一起消失。確定要繼續嗎？`);
+    !hasUnsaved ||
+    window.confirm(`${action}會清除目前的逐字稿${summary ? '和摘要' : ''}${extra}。\n\n${unsaved}還沒下載，您做的修改也會一起消失。確定要繼續嗎？`);
 
   const selectFile = (selected: File) => {
     // 不是音訊或影片就不換檔，目前的檔案與逐字稿維持原樣
@@ -233,6 +250,7 @@ function App() {
     setRestoredFrom(null);
     setFile(selected);
     transcription.reset();
+    replaceSummary();
     setFileDuration(null);
     selectedFileRef.current = selected;
     getAudioDuration(selected).then(duration => {
@@ -264,6 +282,7 @@ function App() {
       transcription.start('start');
     } else if (confirmDiscard('重新轉錄', '，並重新使用 API 額度')) {
       setRestoredFrom(null);
+      replaceSummary();
       transcription.start('restart');
     }
   };
@@ -274,6 +293,7 @@ function App() {
       `確定要從頭開始嗎？已完成的 ${pendingForFile.processedChunks} / ${pendingForFile.totalChunks} 段會刪除，重新轉錄會再用一次 API 額度。`
     )) return;
     setHintsFromBefore(false);
+    replaceSummary();
     transcription.start('restart');
   };
 
@@ -306,8 +326,8 @@ function App() {
     noticeTimerRef.current = window.setTimeout(() => setCopyNotice(null), 2500);
   };
 
-  const copyAll = async () => {
-    const text = toPlainText(exportable(), includeTimestamps);
+  /** 複製到剪貼簿，回傳有沒有成功 */
+  const copyText = async (text: string): Promise<boolean> => {
     try {
       await navigator.clipboard.writeText(text);
     } catch {
@@ -318,14 +338,37 @@ function App() {
       area.select();
       const copied = document.execCommand('copy');
       area.remove();
-      if (!copied) {
-        showCopyNotice('無法複製，請改用「下載 TXT」');
-        return;
-      }
+      return copied;
+    }
+    return true;
+  };
+
+  const copyAll = async () => {
+    if (!(await copyText(toPlainText(exportable(), includeTimestamps)))) {
+      showCopyNotice('無法複製，請改用「下載 TXT」');
+      return;
     }
     setExportedTranscripts(transcripts);
     showCopyNotice(missing ? `已複製（缺少：${missing}）` : '已複製');
   };
+
+  const generateSummary = () => {
+    if (missing && !window.confirm(`還有 ${missing}，摘要不會包含這些段落。\n\n仍要產生嗎？`)) return;
+    summaryState.generate();
+  };
+  const copySummary = async () => {
+    const copied = await copyText(toSummaryText(summary!));
+    if (copied) setExportedSummary(summary);
+    return copied;
+  };
+  const downloadSummary = () => {
+    downloadText(`${baseFileName(file?.name ?? restoredFrom?.fileName)}-摘要.txt`, toSummaryText(summary!));
+    setExportedSummary(summary);
+  };
+  const summaryBlocked = isBusy ? '轉錄完成或停止後才能產生摘要。'
+    : !apiKey ? '請先按右上角的「設定 API Key」，才能產生摘要。'
+    : exportable().length === 0 ? '逐字稿沒有內容，不能產生摘要。'
+    : null;
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col items-center py-10 px-4 sm:px-6">
@@ -400,10 +443,27 @@ function App() {
           />
         </div>
 
+        {/* 轉錄中先不顯示，除非已經有摘要（例如重試失敗的段落時） */}
+        {showTranscriptPanel && (!isBusy || summary) && (
+          <SummaryCard
+            summary={summary}
+            isLoading={summaryState.isLoading}
+            error={summaryState.error}
+            isStale={summaryState.isStale}
+            blockedReason={summaryBlocked}
+            onGenerate={generateSummary}
+            onCancel={summaryState.cancel}
+            onShowTime={seconds => setJumpTo({ seconds })}
+            onCopy={copySummary}
+            onDownload={downloadSummary}
+          />
+        )}
+
         {showTranscriptPanel && (
           <TranscriptPanel
             transcripts={transcripts}
             totalChunks={transcription.totalChunks}
+            jumpTo={jumpTo}
             audioUrl={audioUrl}
             isBusy={isBusy}
             speakers={transcription.speakers}

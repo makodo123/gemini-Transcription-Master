@@ -1,4 +1,4 @@
-import { GoogleGenAI, ThinkingConfig, ThinkingLevel, Type } from "@google/genai";
+import { GenerateContentParameters, GenerateContentResponse, GoogleGenAI, ThinkingConfig, ThinkingLevel, Type } from "@google/genai";
 import { TranscriptSegment, SpeakerHint } from "../types";
 import { blobToBase64, parseTimeStringToSeconds } from "../utils/audioUtils";
 import { toTraditional } from '../utils/traditional';
@@ -9,7 +9,7 @@ import { isRateLimitError, isDailyQuotaError, isOverloadedError, suggestedRetryM
  * 只在 v1beta 提供，所以明確指定 v1beta，行為和升級前一樣。
  */
 export const GEMINI_API_VERSION = 'v1beta';
-const createClient = (apiKey: string) => new GoogleGenAI({ apiKey, apiVersion: GEMINI_API_VERSION });
+export const createClient = (apiKey: string) => new GoogleGenAI({ apiKey, apiVersion: GEMINI_API_VERSION });
 
 // 預設用 3.6 Flash：實測 3.8 會擋下部分音訊，預覽版的 3 Flash 則沒有下架日期但 Google 已建議改用 3.6
 export const MODEL_NAME = 'gemini-3.6-flash';
@@ -54,7 +54,7 @@ export const resetExhaustedModels = () => exhausted.clear();
 export const allModelsExhausted = () => MODEL_CHOICES.every(c => exhausted.has(c.id));
 
 /** 可以臨時改用的其他模型，額度用完或已停用的不算；平常比較空的排前面（實測 3.8 常常忙到完全沒回應，會白等一分半） */
-const alternativesTo = (model: string): string[] => {
+export const alternativesTo = (model: string): string[] => {
   const retired = activeModel === preferredModel ? null : preferredModel;
   return MODEL_CHOICES.map(c => c.id as string)
     .filter(id => id !== model && id !== retired && !exhausted.has(id))
@@ -68,7 +68,7 @@ export const quotaSubstitute = (): { from: string; to: string } | null => {
 };
 
 /** 回覆是空的，而且是被擋下（不是伺服器錯誤或網路問題） */
-const isBlockedReply = (response: { text?: string; promptFeedback?: { blockReason?: unknown }; candidates?: { finishReason?: unknown }[] }) =>
+export const isBlockedReply = (response: { text?: string; promptFeedback?: { blockReason?: unknown }; candidates?: { finishReason?: unknown }[] }) =>
   !response.text && (
     !!response.promptFeedback?.blockReason ||
     ['SAFETY', 'RECITATION', 'PROHIBITED_CONTENT', 'BLOCKLIST', 'SPII'].includes(String(response.candidates?.[0]?.finishReason))
@@ -154,6 +154,24 @@ const withTimeout = <T,>(work: Promise<T>, ms: number, onTimeout?: () => void): 
     }, ms);
     work.then(resolve, reject).finally(() => clearTimeout(timer));
   });
+
+/** 送出一次請求：使用者停止、或逾時，都真的中斷連線；今天的額度用完時記下是哪個模型 */
+export const sendRequest = (
+  ai: GoogleGenAI, { config, ...request }: GenerateContentParameters, timeoutMs: number, signal?: AbortSignal,
+): Promise<GenerateContentResponse> => {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  signal?.addEventListener('abort', abort, { once: true });
+  return withTimeout(ai.models.generateContent({ ...request, config: { ...config, abortSignal: controller.signal } }), timeoutMs, abort)
+    .catch(error => {
+      if (isRateLimitError(error) && isDailyQuotaError(error)) exhausted.set(request.model, error);
+      throw error;
+    })
+    .finally(() => signal?.removeEventListener('abort', abort));
+};
+
+/** 今天額度已用完的模型 */
+export const isExhausted = (model: string) => exhausted.has(model);
 
 export type ApiKeyCheck = 'valid' | 'invalid' | 'unknown';
 
@@ -269,7 +287,7 @@ export const buildTranscriptionPrompt = (speakers: SpeakerHint[] = [], terms: st
 };
 
 /** 等待指定時間；signal 中斷時立即結束 */
-const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
+export const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
   new Promise(resolve => {
     const timer = setTimeout(done, ms);
     signal?.addEventListener('abort', done, { once: true });
@@ -362,12 +380,7 @@ export const transcribeChunk = async (
 
     const prompt = buildTranscriptionPrompt(options?.speakers, options?.terms);
 
-    const generate = (model: string, timeoutMs = REQUEST_TIMEOUT_MS) => {
-      // 使用者停止、或這次請求逾時，都要真的中斷連線
-      const controller = new AbortController();
-      const abort = () => controller.abort();
-      options?.signal?.addEventListener('abort', abort, { once: true });
-      const request = ai.models.generateContent({
+    const generate = (model: string, timeoutMs = REQUEST_TIMEOUT_MS) => sendRequest(ai, {
       model,
       contents: {
         parts: [
@@ -381,7 +394,6 @@ export const transcribeChunk = async (
         ]
       },
       config: {
-        abortSignal: controller.signal,
         // 逐字稿是聽寫任務，幾乎不需要推理；思考內容也要逐字產生，設為最低以縮短等待時間
         thinkingConfig: thinkingConfigFor(model),
         responseMimeType: "application/json",
@@ -402,14 +414,7 @@ export const transcribeChunk = async (
           }
         }
       }
-    });
-      return withTimeout(request, timeoutMs, abort)
-        .catch(error => {
-          if (isRateLimitError(error) && isDailyQuotaError(error)) exhausted.set(model, error);
-          throw error;
-        })
-        .finally(() => options?.signal?.removeEventListener('abort', abort));
-    };
+    }, timeoutMs, options?.signal);
 
     const chosen = activeModel;
     let model = chosen;

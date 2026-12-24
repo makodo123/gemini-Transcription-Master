@@ -32,6 +32,17 @@ describe('transcriptStore', () => {
     }
   });
 
+  it('摘要一起保存；格式壞掉時只丟掉摘要，逐字稿還在', () => {
+    const summary = { overview: '討論菜單', points: [{ text: '加一道湯', time: 5 }], decisions: [], todos: [{ text: '試煮', owner: '小林', due: '星期五' }], questions: [], basis: 'x' };
+    saveLastTranscript('meeting.mp3', 1000, segments, 5, summary);
+    expect(loadLastTranscript()!.summary).toEqual(summary);
+    for (const broken of [5, { ...summary, points: null }, { ...summary, todos: [{ text: 1 }] }, { ...summary, basis: undefined }, { ...summary, points: [{ text: 'a', time: 'x' }] }]) {
+      saveLastTranscript('meeting.mp3', 1000, segments, 5, broken as never);
+      expect(loadLastTranscript()!.summary).toBeUndefined();
+      expect(loadLastTranscript()!.transcripts).toEqual(segments);
+    }
+  });
+
   it('可以刪除', () => {
     saveLastTranscript('meeting.mp3', 1000, segments);
     clearLastTranscript();

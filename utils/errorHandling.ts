@@ -74,7 +74,7 @@ const dailyReset = (error: unknown): string => {
  * 額度用完之後該怎麼做。額度是整個 Google 專案共用（換同一專案的另一組 API Key 沒用），
  * 不同模型的額度分開計算；每日額度在太平洋時間午夜重置。
  */
-export const quotaAdvice = (error: unknown, resumeLabel: '繼續轉錄' | '開始轉錄' = '繼續轉錄', allModels = false): string =>
+export const quotaAdvice = (error: unknown, resumeLabel = '繼續轉錄', allModels = false): string =>
   allModels
     ? `每個轉錄模型今天的額度都已用完，${dailyReset(error)}。可以等重置後按「${resumeLabel}」，或改用付費方案的 API Key。`
     : isDailyQuotaError(error)

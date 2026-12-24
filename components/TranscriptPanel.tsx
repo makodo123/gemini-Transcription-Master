@@ -11,6 +11,8 @@ interface TranscriptPanelProps {
   transcripts: TranscriptSegment[];
   /** 轉錄時分成幾段；不知道時只看時間 */
   totalChunks?: number;
+  /** 從摘要點了時間：跳到那一句。每次點都是新的物件，連點同一個時間也會跳 */
+  jumpTo?: { seconds: number } | null;
   /** 原始音檔的網址，用來播放；沒有檔案（例如找回的逐字稿）時為 null */
   audioUrl: string | null;
   isBusy: boolean;
@@ -35,7 +37,7 @@ interface TranscriptPanelProps {
 
 /** 逐字稿結果：工具列（改講者、複製、下載）與每一段的編輯欄 */
 const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
-  transcripts, totalChunks, audioUrl, isBusy, speakers, includeTimestamps, copyNotice,
+  transcripts, totalChunks, jumpTo, audioUrl, isBusy, speakers, includeTimestamps, copyNotice,
   onIncludeTimestampsChange, onRenameSpeaker, onSwapSpeakers, onReplaceAll, onUpdateSegment, onDeleteSegment, undoLabel, onUndo, onCopy, onDownloadTxt, onDownloadSrt,
 }) => {
   // 改講者與搜尋取代一次只開一個，畫面才不會太高
@@ -63,6 +65,15 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
     setPlayable(true);
     setCurrentTime(0);
   }, [audioUrl]);
+
+  useEffect(() => {
+    if (!jumpTo) return;
+    const spoken = transcripts.filter(t => t.failedChunk === undefined);
+    // 時間只到秒：開始時間不晚於它的最後一句
+    const target = spoken.filter(t => Math.floor(t.startTimeSeconds) <= jumpTo.seconds).at(-1) ?? spoken[0];
+    if (target?.id) showSegment(target.id);
+    // 只在點了時間時跳，之後編輯逐字稿不能又跳回去
+  }, [jumpTo]);
 
   // 手機只固定播放器與復原列（工具列太高）；桌機工具列也固定，播放器接在工具列下方
   const toolbarRef = useRef<HTMLDivElement>(null);

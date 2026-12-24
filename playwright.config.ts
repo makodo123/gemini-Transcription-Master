@@ -16,6 +16,8 @@ export default defineConfig({
     ...devices['Desktop Chrome'],
     baseURL: PREVIEW_URL,
     trace: 'retain-on-failure',
+    // 系統沒設語系時（例如精簡的容器），Chromium 會把中文的下載檔名變成 download
+    launchOptions: { env: { ...(process.env as Record<string, string>), LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8' } },
   },
   webServer: [
     // 測建置後的正式版本
