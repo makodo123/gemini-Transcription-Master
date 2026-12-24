@@ -49,7 +49,7 @@ const TermsEditor: React.FC<TermsEditorProps> = ({ value, disabled, applyNextTim
         placeholder="例如：王曉薇、晴川科技、Notion"
         aria-label="專有名詞"
         aria-describedby="terms-help"
-        className="w-full px-2 py-1.5 text-sm border border-slate-200 rounded bg-white focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100 focus:outline-none"
+        className="w-full px-2 py-1.5 text-sm border border-slate-200 rounded bg-surface focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100 focus:outline-none"
       />
       {count > 0 && (
         <div className="mt-1 flex items-center justify-between text-xs text-slate-600">

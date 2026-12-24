@@ -1,10 +1,12 @@
 import React, { useState, useRef, useCallback, useMemo, useEffect } from 'react';
-import { FileText, FileOutput, FileDown, Loader2, Copy, Check, Users, Undo2, Search } from 'lucide-react';
+import { FileText, Loader2, Copy, Check, Users, Undo2, Search } from 'lucide-react';
 import { TranscriptSegment } from '../types';
 import TranscriptRow from './TranscriptRow';
 import SpeakerPanel from './SpeakerPanel';
 import FindReplacePanel from './FindReplacePanel';
 import ChunkDivider from './ChunkDivider';
+import DownloadMenu from './DownloadMenu';
+import { assignSpeakerColors, SPEAKER_COLORS } from '../utils/speakerColors';
 import { chunkIndexOf, speakersByChunk } from '../utils/speakerSwap';
 
 interface TranscriptPanelProps {
@@ -112,24 +114,38 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
     return active;
   }, [transcripts, currentTime]);
 
+  // 每位講者一個顏色；沿用上次的分配，改名或插入新段落時其他人的顏色不會變
+  const colorsRef = useRef(new Map<string, number>());
+  const colors = useMemo(() => (colorsRef.current = assignSpeakerColors(colorsRef.current, speakers.map(s => s.name))), [speakers]);
+
   // 每 5 分鐘一段的講者；超過一段、或這段有兩位以上講者時，在段落開頭放分隔線與「對調講者」
   const chunkSpeakers = useMemo(() => speakersByChunk(transcripts, totalChunks), [transcripts, totalChunks]);
   const lastChunk = transcripts.length > 0 ? chunkIndexOf(transcripts[transcripts.length - 1].startTimeSeconds, totalChunks) : 0;
   const multiChunk = lastChunk > 0;
 
   return (
-    <div className="bg-white rounded-xl shadow-lg border border-slate-200">
+    <div className="bg-surface rounded-xl shadow-lg border border-slate-200">
       {/* 桌機工具列固定在畫面頂端，往下捲也能下載；整份逐字稿跟著頁面捲動，不再有第二層捲軸 */}
-      <div ref={toolbarRef} className="px-6 py-4 border-b border-slate-100 bg-slate-50 rounded-t-xl flex justify-between items-center sm:sticky sm:top-0 z-20 flex-wrap gap-3">
+      <div ref={toolbarRef} className="px-4 sm:px-6 py-2 border-b border-slate-100 bg-slate-50 rounded-t-xl flex justify-between items-center sm:sticky sm:top-0 z-20 flex-wrap gap-x-3 gap-y-1">
         <h3 className="font-bold text-slate-700 flex items-center gap-2">
           <FileText className="w-5 h-5 text-indigo-600" />
           逐字稿結果
         </h3>
-        <div className="flex items-center gap-2 flex-wrap justify-end">
+        {/* 手機：標題和「下載」一行，其他按鈕第二行；寬一點的畫面全部一行，「下載」在最右邊 */}
+        <div className="sm:order-1">
+          <DownloadMenu
+            disabled={!canExport}
+            includeTimestamps={includeTimestamps}
+            onIncludeTimestampsChange={onIncludeTimestampsChange}
+            onDownloadTxt={onDownloadTxt}
+            onDownloadSrt={onDownloadSrt}
+          />
+        </div>
+        <div className="flex items-center gap-1 basis-full sm:basis-auto sm:ml-auto justify-between">
           <button
             onClick={() => togglePanel('speakers')}
             aria-expanded={openPanel === 'speakers'}
-            className={`text-xs sm:text-sm font-medium px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1 ${
+            className={`text-xs sm:text-sm font-medium px-2.5 py-1.5 rounded-lg transition-colors flex items-center gap-1 ${
               openPanel === 'speakers' ? 'bg-indigo-100 text-indigo-800' : 'text-slate-600 hover:bg-slate-100'
             }`}
           >
@@ -139,7 +155,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
           <button
             onClick={() => togglePanel('find')}
             aria-expanded={openPanel === 'find'}
-            className={`text-xs sm:text-sm font-medium px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1 ${
+            className={`text-xs sm:text-sm font-medium px-2.5 py-1.5 rounded-lg transition-colors flex items-center gap-1 ${
               openPanel === 'find' ? 'bg-indigo-100 text-indigo-800' : 'text-slate-600 hover:bg-slate-100'
             }`}
           >
@@ -149,43 +165,16 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
           <button
             onClick={onCopy}
             disabled={!canExport}
-            className="disabled:opacity-50 disabled:pointer-events-none text-xs sm:text-sm text-slate-600 hover:bg-slate-100 font-medium px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1"
+            className="disabled:opacity-50 disabled:pointer-events-none text-xs sm:text-sm text-slate-600 hover:bg-slate-100 font-medium px-2.5 py-1.5 rounded-lg transition-colors flex items-center gap-1"
           >
             {copyNotice ? <Check className="w-4 h-4 text-green-600" /> : <Copy className="w-4 h-4" />}
             {copyNotice ?? '複製全文'}
-          </button>
-          <div className="h-5 w-px bg-slate-200 mx-1"></div>
-          <label className="flex items-center gap-1.5 text-xs sm:text-sm text-slate-600 cursor-pointer select-none hover:text-slate-900 transition-colors">
-            <input
-              type="checkbox"
-              checked={includeTimestamps}
-              onChange={(e) => onIncludeTimestampsChange(e.target.checked)}
-              className="accent-indigo-600 w-4 h-4 rounded border-slate-300 focus:ring-indigo-500"
-            />
-            <span>含時間戳記（TXT、複製）</span>
-          </label>
-          <div className="h-5 w-px bg-slate-200 mx-1"></div>
-          <button
-            onClick={onDownloadTxt}
-            disabled={!canExport}
-            className="disabled:opacity-50 disabled:pointer-events-none text-xs sm:text-sm text-indigo-600 hover:text-indigo-800 font-medium px-3 py-1.5 bg-indigo-50 rounded-lg hover:bg-indigo-100 transition-colors flex items-center gap-1"
-          >
-            <FileDown className="w-4 h-4" />
-            下載 TXT
-          </button>
-          <button
-            onClick={onDownloadSrt}
-            disabled={!canExport}
-            className="disabled:opacity-50 disabled:pointer-events-none text-xs sm:text-sm text-white hover:bg-indigo-700 font-medium px-3 py-1.5 bg-indigo-600 rounded-lg transition-colors flex items-center gap-1 shadow-sm"
-          >
-            <FileOutput className="w-4 h-4" />
-            下載 SRT 字幕
           </button>
         </div>
       </div>
 
       {(canPlay || undoLabel) && (
-        <div className="px-6 py-2 border-b border-slate-100 bg-slate-50 sticky z-10 space-y-2" style={{ top: playerTop }}>
+        <div className="px-4 sm:px-6 py-1.5 border-b border-slate-100 bg-slate-50 sticky z-10 space-y-1.5" style={{ top: playerTop }}>
         {audioUrl && playable && (
           <audio
             ref={audioRef}
@@ -210,10 +199,10 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
         </div>
       )}
 
-      {openPanel === 'speakers' && <SpeakerPanel speakers={speakers} onRename={onRenameSpeaker} />}
+      {openPanel === 'speakers' && <SpeakerPanel speakers={speakers} colors={colors} onRename={onRenameSpeaker} />}
       {openPanel === 'find' && <FindReplacePanel transcripts={transcripts} isBusy={isBusy} onShow={showSegment} onReplaceAll={onReplaceAll} />}
 
-      <div ref={listRef} className="divide-y divide-slate-100 p-4 space-y-4">
+      <div ref={listRef} className="divide-y divide-slate-100 p-2 sm:p-4">
         {transcripts.map((segment, idx) => {
           const chunk = chunkIndexOf(segment.startTimeSeconds, totalChunks);
           const firstOfChunk = idx === 0 || chunkIndexOf(transcripts[idx - 1].startTimeSeconds, totalChunks) !== chunk;
@@ -230,6 +219,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
                 onPlay={canPlay ? playFrom : undefined}
                 isActive={idx === activeIndex}
                 isFound={segment.id === foundId}
+                speakerClass={SPEAKER_COLORS[colors.get(segment.speaker) ?? 0].text}
                 onDelete={onDeleteSegment}
               />
             </React.Fragment>

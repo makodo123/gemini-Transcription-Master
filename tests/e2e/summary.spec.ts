@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { test, expect, meetingWav, startButton, transcribe, restartButton, sleep } from './helpers';
+import { test, expect, meetingWav, startButton, transcribe, restartButton, sleep, download } from './helpers';
 
 const SUMMARY = {
   overview: '大家討論新菜單，決定加一道湯。',
@@ -32,10 +32,10 @@ test('產生摘要：分類顯示、點時間跳到那一句、複製與下載',
   await expect(card.getByText('已複製')).toBeVisible();
   const text = '摘要\n大家討論新菜單，決定加一道湯。\n\n重點\n- 湯要煮四十分鐘 [05:05]\n\n結論\n- 下個月開始賣湯 [10:05]\n\n待辦事項\n- 小陳：試煮一次（期限：星期五） [10:05]\n';
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(text);
-  const download = page.waitForEvent('download');
+  const saved = page.waitForEvent('download');
   await card.getByRole('button', { name: '下載摘要' }).click();
-  expect((await download).suggestedFilename()).toBe('meeting-660s-摘要.txt');
-  expect(fs.readFileSync((await (await download).path())!, 'utf8')).toBe(text);
+  expect((await saved).suggestedFilename()).toBe('meeting-660s-摘要.txt');
+  expect(fs.readFileSync((await (await saved).path())!, 'utf8')).toBe(text);
 });
 
 test('重新整理後找回逐字稿，摘要也在；改了逐字稿會提醒摘要是舊的', async ({ page, openApp, gemini, dialogs }) => {
@@ -104,9 +104,9 @@ test('重新轉錄或換檔會清掉摘要，還沒下載就先確認', async ({
   await transcribe(page);
   await generate(page).click();
   await expect(page.getByText(SUMMARY.overview)).toBeVisible();
-  const download = page.waitForEvent('download');
-  await page.getByRole('button', { name: '下載 TXT' }).click();
-  await download;
+  const saved = page.waitForEvent('download');
+  await download(page, '下載 TXT');
+  await saved;
 
   dialogs.answer = false;
   await restartButton(page).click();

@@ -6,3 +6,22 @@ body {
   /* 用系統內建的中文字型，不向外部載入字型 */
   font-family: system-ui, -apple-system, 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans TC', sans-serif;
 }
+
+/* 手機、平板：按鈕至少 40px，手指才按得準；圖示大小不變。句子裡的小按鈕用 min-h-0 min-w-0 取消 */
+@layer base {
+  @media (pointer: coarse) {
+    button {
+      min-width: 2.5rem;
+      min-height: 2.5rem;
+    }
+  }
+}
+
+/* 輸入框的字小於 16px 時，iPhone 一點就會把整頁放大 */
+@media (pointer: coarse) {
+  input:not([type='checkbox']),
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+}

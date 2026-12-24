@@ -23,7 +23,7 @@ const ModelSelect: React.FC<ModelSelectProps> = ({ value, disabled, onChange, qu
       value={value}
       disabled={disabled}
       onChange={e => onChange(e.target.value)}
-      className="min-w-0 max-w-full px-2 py-1.5 border border-slate-200 rounded bg-white focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100 focus:outline-none disabled:opacity-60"
+      className="min-w-0 max-w-full px-2 py-1.5 border border-slate-200 rounded bg-surface focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100 focus:outline-none disabled:opacity-60"
     >
       {MODEL_CHOICES.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}
     </select>

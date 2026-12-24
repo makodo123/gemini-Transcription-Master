@@ -104,7 +104,7 @@ const ApiKeyModal: React.FC<ApiKeyModalProps> = ({ isOpen, onClose, onSave, onCl
       onMouseDown={e => { pressedBackdropRef.current = e.target === e.currentTarget; }}
       onClick={e => { if (e.target === e.currentTarget && pressedBackdropRef.current) onClose(); }}
     >
-      <div ref={dialogRef} onKeyDown={keepFocusInside} role="dialog" aria-modal="true" aria-labelledby="api-key-title" className="bg-white rounded-xl shadow-2xl w-full max-w-md max-h-full overflow-y-auto">
+      <div ref={dialogRef} onKeyDown={keepFocusInside} role="dialog" aria-modal="true" aria-labelledby="api-key-title" className="bg-surface rounded-xl shadow-2xl w-full max-w-md max-h-full overflow-y-auto">
         <div className="bg-indigo-600 px-6 py-4 flex justify-between items-center">
           <h3 id="api-key-title" className="text-white font-bold text-lg flex items-center gap-2">
             <Key className="w-5 h-5" />

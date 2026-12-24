@@ -1,5 +1,5 @@
 import { Page } from '@playwright/test';
-import { test, expect, meetingWav, startButton, continueButton, transcribe, transcriptTexts } from './helpers';
+import { test, expect, meetingWav, startButton, continueButton, transcribe, transcriptTexts, openSettings } from './helpers';
 
 const speakers = (page: Page) => page.getByLabel('講者', { exact: true }).evaluateAll(is => is.map(i => (i as HTMLInputElement).value));
 const finished = (page: Page) => expect(page.getByText('完成！', { exact: true })).toBeVisible({ timeout: 60_000 });
@@ -12,6 +12,7 @@ test('專有名詞：每一段的指示都附上，重新打開頁面還在，�
   await transcribe(page);
   expect(gemini.prompts).toHaveLength(3);
   for (const prompt of gemini.prompts) expect(prompt).toContain('王曉薇、晴川科技、Google Cloud');
+  await openSettings(page);
   await expect(page.getByText(/改了會在下次轉錄時套用；要改目前的逐字稿/)).toBeVisible();
 
   dialogs.allowLeave = true;

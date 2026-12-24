@@ -28,9 +28,9 @@ test('逐字稿跟著頁面捲動，工具列固定在頂端', async ({ page, op
   expect(await list.evaluate(el => [getComputedStyle(el).overflowY, getComputedStyle(el).maxHeight])).toEqual(['visible', 'none']);
 
   await page.mouse.wheel(0, 3000);
-  await expect.poll(() => page.getByRole('button', { name: '下載 TXT' }).evaluate(b => b.getBoundingClientRect().top))
+  await expect.poll(() => page.getByRole('button', { name: '下載', exact: true }).evaluate(b => b.getBoundingClientRect().top))
     .toBeLessThan(80);
-  expect(await page.getByRole('button', { name: '下載 TXT' }).evaluate(b => b.getBoundingClientRect().top)).toBeGreaterThanOrEqual(0);
+  expect(await page.getByRole('button', { name: '下載', exact: true }).evaluate(b => b.getBoundingClientRect().top)).toBeGreaterThanOrEqual(0);
 });
 
 test('完成後「重新轉錄」是次要按鈕', async ({ page, openApp }) => {

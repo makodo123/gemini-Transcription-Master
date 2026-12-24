@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { Page } from '@playwright/test';
-import { test, expect, meetingWav, startButton, transcribe } from './helpers';
+import { test, expect, meetingWav, startButton, transcribe, download } from './helpers';
 
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
 
@@ -143,13 +143,13 @@ test.describe('iPhone', () => {
     await openApp();
     await expect(page.getByRole('button', { name: '安裝成 App' })).toHaveCount(0);
     await transcribe(page);
-    await page.getByRole('button', { name: '下載 SRT 字幕' }).click();
+    await download(page, '下載 SRT 字幕');
     dialogs.answer = false;
     await page.getByRole('button', { name: '重新轉錄' }).click();
     await expect.poll(() => dialogs.last()).toContain('逐字稿還沒下載');
 
     await page.evaluate(() => { (window as unknown as { cancelShare: boolean }).cancelShare = false; });
-    await page.getByRole('button', { name: '下載 SRT 字幕' }).click();
+    await download(page, '下載 SRT 字幕');
     await expect.poll(() => page.evaluate(() => (window as unknown as { shared: string[] }).shared[0])).toBe('meeting-660s.srt');
     const asked = dialogs.messages.length;
     await page.getByRole('button', { name: '重新轉錄' }).click();

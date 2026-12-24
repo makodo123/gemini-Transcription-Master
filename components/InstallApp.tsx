@@ -42,7 +42,7 @@ const InstallApp: React.FC = () => {
         type="button"
         onClick={install}
         aria-expanded={manual ? showSteps : undefined}
-        className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 font-medium flex items-center gap-1.5"
+        className="px-3 py-1.5 rounded-lg border border-slate-300 bg-surface text-slate-700 hover:bg-slate-50 font-medium flex items-center gap-1.5"
       >
         <Smartphone className="w-4 h-4 text-indigo-600" />
         安裝成 App

@@ -414,6 +414,7 @@ function App() {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <UploadCard
             file={file}
+            canCollapse={!!file && (isBusy || transcripts.length > 0)}
             fileDuration={fileDuration}
             fileEstimate={fileEstimate}
             status={status}

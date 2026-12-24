@@ -1,15 +1,18 @@
-import React, { useRef, useState } from 'react';
-import { Upload, FileAudio, Play, StopCircle, RefreshCw, Info, History, AlertCircle } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Upload, FileAudio, Play, StopCircle, RefreshCw, Info, History, AlertCircle, ChevronDown, ChevronUp } from 'lucide-react';
 import { AppStatus, SpeakerHint } from '../types';
 import SpeakerHintsEditor from './SpeakerHintsEditor';
 import TermsEditor from './TermsEditor';
 import ModelSelect from './ModelSelect';
 import { formatTime, FILE_PICKER_ACCEPT } from '../utils/audioUtils';
 import { CHUNK_DURATION } from '../constants';
+import { modelLabel } from '../services/geminiService';
 import { ProgressSummary } from '../utils/progressStorage';
 
 interface UploadCardProps {
   file: File | null;
+  /** 已經有逐字稿或正在轉錄：可以收成一行，把畫面讓給逐字稿 */
+  canCollapse: boolean;
   fileDuration: number | null;
   /** 會分成幾段、預估秒數（沒有速度紀錄時為 null） */
   fileEstimate: { chunks: number; seconds: number | null } | null;
@@ -52,7 +55,7 @@ interface UploadCardProps {
 
 /** 上傳區：未完成進度提醒、選檔（點擊、拖曳、鍵盤）、音檔資訊與開始／停止按鈕 */
 const UploadCard: React.FC<UploadCardProps> = ({
-  file, fileDuration, fileEstimate, status, isBusy, canStart, startLabel, failedCount,
+  file, canCollapse, fileDuration, fileEstimate, status, isBusy, canStart, startLabel, failedCount,
   pendingForFile, pendingOthers, fileError, speakerHints, onSpeakerHintsChange, speakerHintsFromBefore, speakerHintsApplyNextTime, model, onModelChange, quotaSwitch, onQuotaSwitchChange, terms, onTermsChange, onSelectFile, onDiscardPending, onStart, onStartOver, onRetryFailed, onStop,
 }) => {
   const [isDragging, setIsDragging] = useState(false);
@@ -64,6 +67,30 @@ const UploadCard: React.FC<UploadCardProps> = ({
   };
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // 開始轉錄後收成一行；出錯時展開，因為說明常常要使用者改選模型
+  const [isExpanded, setExpanded] = useState(false);
+  const isOpen = !canCollapse || isExpanded;
+  const cardRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!isBusy) return;
+    setExpanded(false);
+    // 手機上按鈕在表單最下面：收起來後回到這張卡片，才看得到進度
+    if (cardRef.current && cardRef.current.getBoundingClientRect().top < 0) cardRef.current.scrollIntoView();
+  }, [isBusy]);
+  useEffect(() => {
+    if (status === AppStatus.ERROR) setExpanded(true);
+  }, [status]);
+  const toggle = (
+    <button
+      type="button"
+      onClick={() => setExpanded(!isOpen)}
+      aria-expanded={isOpen}
+      className="px-2 py-1 rounded-lg text-indigo-600 hover:text-indigo-800 hover:bg-indigo-50 flex items-center gap-1"
+    >
+      {isOpen ? <>收起 <ChevronUp className="w-4 h-4" /></> : <>檔案與設定 <ChevronDown className="w-4 h-4" /></>}
+    </button>
+  );
+
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
       onSelectFile(e.target.files[0]);
@@ -74,6 +101,7 @@ const UploadCard: React.FC<UploadCardProps> = ({
 
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
+    e.stopPropagation(); // 上傳框和整張卡片都接受拖曳，只處理一次
     setIsDragging(false);
     // 轉錄中換檔會讓進行中的結果寫到新檔案上
     if (isBusy) return;
@@ -82,12 +110,40 @@ const UploadCard: React.FC<UploadCardProps> = ({
   };
 
   return (
-    <div className="md:col-span-2 bg-white rounded-xl shadow-sm border border-slate-200 p-6">
-       <h2 className="text-lg font-semibold text-slate-800 mb-4 flex items-center gap-2">
-         <Upload className="w-5 h-5 text-indigo-600" />
-         上傳錄音
-       </h2>
+    <div
+      ref={cardRef}
+      onDrop={handleDrop}
+      onDragOver={e => e.preventDefault()}
+      className={`md:col-span-2 self-start scroll-mt-4 bg-surface rounded-xl shadow-sm border border-slate-200 p-4 ${isOpen ? 'sm:p-6' : ''}`}
+    >
+       <input
+         type="file"
+         ref={fileInputRef}
+         onChange={handleFileChange}
+         accept={FILE_PICKER_ACCEPT}
+         disabled={isBusy}
+         className="hidden"
+       />
 
+       {isOpen ? (
+         <h2 className="text-lg font-semibold text-slate-800 mb-4 flex items-center gap-2">
+           <Upload className="w-5 h-5 text-indigo-600" />
+           上傳錄音
+           {canCollapse && <span className="ml-auto text-sm font-medium">{toggle}</span>}
+         </h2>
+       ) : (
+         <div className="flex items-center gap-3">
+           <FileAudio className="w-6 h-6 text-indigo-600 shrink-0" />
+           <div className="min-w-0 flex-grow">
+             <h2 className="font-medium text-slate-800 truncate" title={file?.name}>{file?.name}</h2>
+             <p className="text-xs text-slate-600">{fileDuration !== null && `長度 ${formatTime(fileDuration)}・`}{modelLabel(model)}</p>
+           </div>
+           <span className="shrink-0 text-sm font-medium">{toggle}</span>
+         </div>
+       )}
+
+       {/* 收起來時只是隱藏，展開的欄位和填到一半的內容都還在 */}
+       <div hidden={!isOpen}>
        {status === AppStatus.IDLE && (pendingForFile || pendingOthers.length > 0) && (
          <div className="mb-4 p-3 rounded-lg bg-amber-50 border border-amber-200 text-sm text-amber-900 flex items-start gap-2">
            <History className="w-4 h-4 mt-0.5 shrink-0 text-amber-600" />
@@ -138,14 +194,6 @@ const UploadCard: React.FC<UploadCardProps> = ({
              : 'border-slate-300 hover:border-slate-400 hover:bg-slate-50'
          }`}
        >
-         <input
-           type="file"
-           ref={fileInputRef}
-           onChange={handleFileChange}
-           accept={FILE_PICKER_ACCEPT}
-           disabled={isBusy}
-           className="hidden"
-         />
          {file ? (
            <div className="text-indigo-700 font-medium flex flex-col items-center">
              <FileAudio className="w-10 h-10 mb-2" />
@@ -173,13 +221,6 @@ const UploadCard: React.FC<UploadCardProps> = ({
 
        <span id="upload-action" className="sr-only">{file ? '已選擇音檔，按下可換成其他音檔' : '按下可選擇音檔'}</span>
 
-       {fileError && (
-         <p role="alert" className="mt-3 text-sm text-red-600 flex items-start gap-1.5">
-           <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
-           {fileError}
-         </p>
-       )}
-
        <SpeakerHintsEditor
          hints={speakerHints}
          disabled={isBusy}
@@ -196,13 +237,21 @@ const UploadCard: React.FC<UploadCardProps> = ({
          <Info className="w-3.5 h-3.5 mt-px shrink-0" />
          音訊會在您的瀏覽器中切成每 {CHUNK_DURATION / 60} 分鐘一段，直接傳送給 Google Gemini 轉錄。使用免費方案的 API Key 時，Google 可能會用送出的內容改進產品；內容涉及機密請改用付費方案的 API Key。
        </p>
+       </div>
+
+       {fileError && (
+         <p role="alert" className="mt-3 text-sm text-red-600 flex items-start gap-1.5">
+           <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
+           {fileError}
+         </p>
+       )}
 
        {/* 按鈕不能按時說明原因；手機上「使用步驟」在下方，不一定看得到 */}
        {file && !canStart && !isBusy && (
-         <p className="mt-6 -mb-3 text-sm text-right text-amber-800">請先按右上角的「設定 API Key」，才能開始轉錄。</p>
+         <p className="mt-3 text-sm text-right text-amber-800">請先按右上角的「設定 API Key」，才能開始轉錄。</p>
        )}
 
-       <div className="mt-6 flex flex-wrap justify-end gap-3">
+       <div className={`flex flex-wrap justify-end gap-3 ${isOpen ? 'mt-6' : 'mt-3'}`}>
           {isBusy ? (
             <button
               onClick={singleClick(onStop)}
@@ -238,7 +287,7 @@ const UploadCard: React.FC<UploadCardProps> = ({
                 className={`px-6 py-2.5 rounded-lg font-medium flex items-center gap-2 transition-colors disabled:cursor-not-allowed ${
                   // 已有逐字稿時主要該做的是校對、下載，重新轉錄會重花額度，改成次要樣式
                   startLabel === '重新轉錄'
-                    ? 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:text-slate-400'
+                    ? 'bg-surface border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:text-slate-400'
                     : 'bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white shadow-sm'
                 }`}
               >

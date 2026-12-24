@@ -23,7 +23,7 @@ const AppHeader: React.FC<AppHeaderProps> = ({ apiKey, onOpenKeySettings }) => (
       aria-label={apiKey ? `API Key …${apiKey.slice(-4)}，按下可更換或清除` : '設定 API Key'}
       className={`shrink-0 whitespace-nowrap flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg shadow-sm transition-colors ${
         apiKey
-          ? 'bg-white border border-slate-200 hover:bg-slate-50 text-slate-700'
+          ? 'bg-surface border border-slate-200 hover:bg-slate-50 text-slate-700'
           : 'bg-indigo-600 hover:bg-indigo-700 text-white'
       }`}
     >

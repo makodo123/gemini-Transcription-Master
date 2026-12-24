@@ -1,10 +1,10 @@
 import fs from 'node:fs';
 import { Page } from '@playwright/test';
-import { test, expect, meetingWav, transcribe, startButton, restartButton, transcriptTexts, serverError } from './helpers';
+import { test, expect, meetingWav, transcribe, startButton, restartButton, transcriptTexts, serverError, download } from './helpers';
 
-const download = async (page: Page, button: string) => {
+const downloaded = async (page: Page, item: '下載 TXT' | '下載 SRT 字幕') => {
   const pending = page.waitForEvent('download');
-  await page.getByRole('button', { name: button }).click();
+  await download(page, item);
   return fs.readFileSync((await (await pending).path())!, 'utf8');
 };
 
@@ -25,7 +25,7 @@ test('SRT：依時間排序、每條字幕 1.5–7 秒且不超過下一句', as
   await second.press('Enter');
   await page.locator('textarea').first().fill('第一行\n\n\n第二行');
 
-  const cues = (await download(page, '下載 SRT 字幕')).trim().split('\n\n').map(c => c.split('\n'));
+  const cues = (await downloaded(page, '下載 SRT 字幕')).trim().split('\n\n').map(c => c.split('\n'));
   const spans = cues.map(c => c[1].split(' --> ').map(toSeconds));
   expect(cues.map(c => Number(c[0]))).toEqual([1, 2, 3, 4, 5, 6, 7, 8]); // 6 句，其中兩句較長，各分成兩條
   spans.forEach(([start, end], i) => {
@@ -44,11 +44,11 @@ test('下載時略過轉錄失敗的段落，並先提醒', async ({ page, openA
   await startButton(page).click();
   await expect(page.getByRole('button', { name: /重試失敗的 1 段/ })).toBeVisible({ timeout: 60_000 });
 
-  const txt = await download(page, '下載 TXT');
+  const txt = await downloaded(page, '下載 TXT');
   expect(dialogs.last()).toContain('還有 1 段轉錄失敗');
   expect(txt).toBe('[00:05] A: 第0段\n[10:05] A: 第2段');
 
-  const srt = await download(page, '下載 SRT 字幕');
+  const srt = await downloaded(page, '下載 SRT 字幕');
   expect(srt).not.toContain('轉錄失敗');
   expect(srt.trim().split('\n\n')).toHaveLength(2);
 });
@@ -56,8 +56,10 @@ test('下載時略過轉錄失敗的段落，並先提醒', async ({ page, openA
 test('TXT 可以不含時間戳記', async ({ page, openApp }) => {
   await openApp();
   await transcribe(page);
+  await page.getByRole('button', { name: '下載', exact: true }).click();
   await page.getByLabel('含時間戳記（TXT、複製）').uncheck();
-  expect(await download(page, '下載 TXT')).toBe('講者 1: 第0段\n講者 1: 第1段\n講者 1: 第2段');
+  await page.keyboard.press('Escape');
+  expect(await downloaded(page, '下載 TXT')).toBe('講者 1: 第0段\n講者 1: 第1段\n講者 1: 第2段');
 });
 
 test.describe('防止誤刪還沒下載的逐字稿', () => {
@@ -74,7 +76,7 @@ test.describe('防止誤刪還沒下載的逐字稿', () => {
 
     await page.setInputFiles('input[type=file]', meetingWav(900));
     await expect.poll(() => dialogs.last()).toContain('換成新的檔案會清除目前的逐字稿');
-    await expect(page.getByText(/meeting-660s\.wav/)).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'meeting-660s.wav' })).toBeVisible();
     expect(await transcriptTexts(page)).toHaveLength(3);
   });
 
@@ -88,7 +90,7 @@ test.describe('防止誤刪還沒下載的逐字稿', () => {
   test('下載過就不再問', async ({ page, openApp, gemini, dialogs }) => {
     await openApp();
     await transcribe(page);
-    await download(page, '下載 TXT');
+    await downloaded(page, '下載 TXT');
     const asked = dialogs.messages.length;
     await restartButton(page).click();
     await expect(restartButton(page)).toBeVisible({ timeout: 60_000 });

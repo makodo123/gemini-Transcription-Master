@@ -54,7 +54,7 @@ const SpeakerHintsEditor: React.FC<SpeakerHintsEditorProps> = ({ hints, disabled
       {fromBefore && (
         <div role="status" className="mb-3 p-2 rounded bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center gap-2">
           <span className="flex-grow">這是上次轉錄時填的講者。換了錄音請確認是否還適用，不適用就清空或修改。</span>
-          <button type="button" onClick={() => onChange([])} className="shrink-0 px-2 py-1 rounded bg-white border border-amber-300 hover:bg-amber-100 font-medium">
+          <button type="button" onClick={() => onChange([])} className="shrink-0 px-2 py-1 rounded bg-surface border border-amber-300 hover:bg-amber-100 font-medium">
             清空
           </button>
         </div>
@@ -73,7 +73,7 @@ const SpeakerHintsEditor: React.FC<SpeakerHintsEditorProps> = ({ hints, disabled
               onChange={e => update(i, 'name', e.target.value)}
               placeholder={EXAMPLES[i]?.name ?? '名字'}
               aria-label={`第 ${i + 1} 位講者的名字`}
-              className="w-28 sm:w-36 shrink-0 px-2 py-1.5 text-sm border border-slate-200 rounded bg-white focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100 focus:outline-none"
+              className="w-28 sm:w-36 shrink-0 px-2 py-1.5 text-sm border border-slate-200 rounded bg-surface focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100 focus:outline-none"
             />
             <input
               type="text"
@@ -81,7 +81,7 @@ const SpeakerHintsEditor: React.FC<SpeakerHintsEditorProps> = ({ hints, disabled
               onChange={e => update(i, 'role', e.target.value)}
               placeholder={EXAMPLES[i]?.role ?? '角色或特徵（選填）'}
               aria-label={`第 ${i + 1} 位講者的角色`}
-              className="flex-grow min-w-0 px-2 py-1.5 text-sm border border-slate-200 rounded bg-white focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100 focus:outline-none"
+              className="flex-grow min-w-0 px-2 py-1.5 text-sm border border-slate-200 rounded bg-surface focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100 focus:outline-none"
             />
             <button
               type="button"

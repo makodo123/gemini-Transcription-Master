@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Page } from '@playwright/test';
-import { test, expect, meetingWav, transcribe, startButton, continueButton, restartButton, transcriptTexts, progressInStorage } from './helpers';
+import { test, expect, meetingWav, transcribe, startButton, continueButton, restartButton, transcriptTexts, progressInStorage, download } from './helpers';
 
 const seg = (chunk: number) => [{ speaker: 'A', timestamp: '00:05', text: `第${chunk}段` }];
 const keyInput = (page: Page) => page.getByLabel('API Key', { exact: true });
@@ -89,7 +89,7 @@ test.describe('模型回傳的內容不完整', () => {
     await openApp();
     await transcribe(page);
     const pending = page.waitForEvent('download');
-    await page.getByRole('button', { name: '下載 SRT 字幕' }).click();
+    await download(page, '下載 SRT 字幕');
     expect(fs.readFileSync((await (await pending).path())!, 'utf8')).toContain('\n第0段\n');
     await page.getByRole('button', { name: '重新命名講者' }).click();
     await expect(page.getByLabel('未填講者 的新名稱')).toBeVisible();
@@ -103,7 +103,7 @@ test('點進時間欄又離開不算修改，不會多問「還沒下載」', as
   await openApp();
   await transcribe(page);
   const pending = page.waitForEvent('download');
-  await page.getByRole('button', { name: '下載 TXT' }).click();
+  await download(page, '下載 TXT');
   await pending;
   await page.getByLabel('開始時間').first().click();
   await page.getByLabel('開始時間').first().blur();

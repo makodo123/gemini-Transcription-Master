@@ -228,6 +228,14 @@ export const startButton = (page: Page) => page.getByRole('button', { name: '開
 export const continueButton = (page: Page) => page.getByRole('button', { name: '繼續轉錄' });
 export const restartButton = (page: Page) => page.getByRole('button', { name: '重新轉錄' });
 
+/** 打開「下載」選單，按其中一項 */
+export const download = async (page: Page, item: '下載 TXT' | '下載 SRT 字幕') => {
+  await page.getByRole('button', { name: '下載', exact: true }).click();
+  await page.getByRole('button', { name: item }).click();
+};
+/** 轉錄後上傳區會收成一行；展開才看得到檔案與設定 */
+export const openSettings = (page: Page) => page.getByRole('button', { name: '檔案與設定' }).click();
+
 /** 選檔並轉錄到完成 */
 export const transcribe = async (page: Page, file = meetingWav()) => {
   await page.setInputFiles('input[type=file]', file);

@@ -1,5 +1,5 @@
 import { Page } from '@playwright/test';
-import { test, expect, meetingWav, transcribe, startButton, restartButton, transcriptTexts, serverError, sleep } from './helpers';
+import { test, expect, meetingWav, transcribe, startButton, restartButton, transcriptTexts, serverError, sleep, download } from './helpers';
 
 /** 轉錄完成、改一段後重新整理頁面，並打開自動保存的逐字稿 */
 const restoreAfterReload = async (page: Page) => {
@@ -22,7 +22,7 @@ test.describe('找回的逐字稿', () => {
     await expect(restartButton(page)).toBeDisabled(); // 還沒有音檔
 
     const pending = page.waitForEvent('download');
-    await page.getByRole('button', { name: '下載 TXT' }).click();
+    await download(page, '下載 TXT');
     expect((await pending).suggestedFilename()).toBe('meeting-660s.txt');
 
     await page.setInputFiles('input[type=file]', meetingWav());
@@ -65,7 +65,7 @@ test('手機上只固定播放器，工具列跟著捲走', async ({ page, openA
   await page.mouse.wheel(0, 4000);
   const player = page.getByLabel('原始音檔');
   await expect.poll(() => player.evaluate(a => a.getBoundingClientRect().top)).toBeLessThan(40);
-  expect(await page.getByRole('button', { name: '下載 TXT' }).evaluate(b => b.getBoundingClientRect().bottom)).toBeLessThan(0);
+  expect(await page.getByRole('button', { name: '下載', exact: true }).evaluate(b => b.getBoundingClientRect().bottom)).toBeLessThan(0);
 });
 
 test('桌機上工具列與播放器都固定，播放器在工具列下方', async ({ page, openApp, gemini }) => {
@@ -73,7 +73,7 @@ test('桌機上工具列與播放器都固定，播放器在工具列下方', as
   await openApp();
   await transcribe(page);
   await page.mouse.wheel(0, 4000);
-  const downloadBottom = () => page.getByRole('button', { name: '下載 TXT' }).evaluate(b => b.getBoundingClientRect().bottom);
+  const downloadBottom = () => page.getByRole('button', { name: '下載', exact: true }).evaluate(b => b.getBoundingClientRect().bottom);
   await expect.poll(downloadBottom).toBeGreaterThan(0);
   const playerTop = await page.getByLabel('原始音檔').evaluate(a => a.getBoundingClientRect().top);
   expect(playerTop).toBeGreaterThan(await downloadBottom());

@@ -40,14 +40,14 @@ const ChunkDivider: React.FC<ChunkDividerProps> = ({ chunk, speakers, canSwapToE
       value={value}
       onChange={e => onChange(e.target.value)}
       aria-label={label}
-      className="max-w-[8rem] px-1 py-0.5 border border-slate-200 rounded bg-white text-slate-700"
+      className="max-w-[8rem] px-1 py-0.5 border border-slate-200 rounded bg-surface text-slate-700"
     >
       {speakers.map(s => <option key={s} value={s}>{s}</option>)}
     </select>
   );
 
   return (
-    <div className="flex items-center gap-3 pt-2 text-xs text-slate-500 flex-wrap">
+    <div className="flex items-center gap-3 px-2 py-0.5 min-h-8 text-xs text-slate-500 flex-wrap">
       <span className="font-mono">{start} 起</span>
       <span className="flex-grow h-px bg-slate-100" />
       <span className="ml-auto flex">

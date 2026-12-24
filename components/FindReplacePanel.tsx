@@ -28,7 +28,7 @@ const FindReplacePanel: React.FC<FindReplacePanelProps> = ({ transcripts, isBusy
     onShow(matches[next]);
   };
 
-  const inputClass = 'min-w-0 flex-grow basis-24 px-2 py-1.5 border border-slate-200 rounded bg-white focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100 focus:outline-none';
+  const inputClass = 'min-w-0 flex-grow basis-24 px-2 py-1.5 border border-slate-200 rounded bg-surface focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100 focus:outline-none';
   const stepClass = 'p-1.5 rounded text-slate-600 hover:bg-slate-200 disabled:opacity-40 disabled:pointer-events-none';
 
   return (

@@ -1,4 +1,4 @@
-import { test, expect, transcribe, meetingWav, startButton, continueButton, invalidKey } from './helpers';
+import { test, expect, transcribe, meetingWav, startButton, continueButton, invalidKey, download, openSettings } from './helpers';
 
 const speakers = (page: import('@playwright/test').Page) =>
   page.getByLabel('講者', { exact: true }).evaluateAll(is => is.map(i => (i as HTMLInputElement).value));
@@ -24,6 +24,7 @@ test('停止後改了講者名單再繼續，續傳的段落仍用原本的名�
   await startButton(page).click();
   await expect(page.locator('textarea')).toHaveCount(1);
   await page.getByRole('button', { name: '停止轉錄' }).click();
+  await openSettings(page);
   await page.getByLabel('第 1 位講者的名字').fill('王');
   hang = false;
   const before = gemini.prompts.length;
@@ -42,6 +43,7 @@ test('換了新錄音時提醒名單是上次留下的，可以一鍵清空；�
   await page.getByRole('button', { name: /填寫講者/ }).click();
   await page.getByLabel('第 1 位講者的名字').fill('面試官');
   await transcribe(page);
+  await openSettings(page);
   await expect(page.getByText(/改了名單會在下次轉錄時套用/)).toBeVisible();
   await expect(page.getByText(/這是上次轉錄時填的講者/)).toHaveCount(0);
 
@@ -68,7 +70,7 @@ test('講者欄清空後匯出不留冒號', async ({ page, openApp }) => {
   await transcribe(page);
   await page.getByLabel('講者', { exact: true }).first().fill('');
   const pending = page.waitForEvent('download');
-  await page.getByRole('button', { name: '下載 TXT' }).click();
+  await download(page, '下載 TXT');
   const fs = await import('node:fs');
   expect(fs.readFileSync((await (await pending).path())!, 'utf8').split('\n')[0]).toBe('[00:05] 第0段');
   expect((await speakers(page))[1]).toBe('講者 1');

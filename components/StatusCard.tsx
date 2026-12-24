@@ -26,7 +26,7 @@ const StatusCard: React.FC<StatusCardProps> = ({
   <div className="md:col-span-1">
      {/* 找回的逐字稿：告訴使用者怎麼接上音檔，而不是引導重新轉錄 */}
      {status === AppStatus.IDLE && hasTranscript && (
-       <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-4 text-sm text-slate-700 space-y-2">
+       <div className="bg-surface rounded-xl shadow-sm border border-slate-200 p-4 text-sm text-slate-700 space-y-2">
          <h3 className="font-medium flex items-center gap-2">
            <FileText className="w-4 h-4 text-indigo-600" />
            上次保存的逐字稿
@@ -43,7 +43,7 @@ const StatusCard: React.FC<StatusCardProps> = ({
 
      {/* 使用步驟：還沒開始時告訴使用者下一步 */}
      {status === AppStatus.IDLE && !hasTranscript && (
-       <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-4">
+       <div className="bg-surface rounded-xl shadow-sm border border-slate-200 p-4">
          <h3 className="font-medium text-slate-700 mb-3">使用步驟</h3>
          <ol className="space-y-2 text-sm">
            {[
@@ -64,7 +64,7 @@ const StatusCard: React.FC<StatusCardProps> = ({
 
      {/* Progress Status Card */}
      {status !== AppStatus.IDLE && (
-       <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-4">
+       <div className="bg-surface rounded-xl shadow-sm border border-slate-200 p-4">
          <div className="flex items-center gap-2 mb-2 font-medium text-slate-700">
             {isBusy ? (
               <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />

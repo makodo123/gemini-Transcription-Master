@@ -41,7 +41,7 @@ const SummaryCard: React.FC<SummaryCardProps> = ({
             type="button"
             onClick={() => onShowTime(item.time!)}
             aria-label={`跳到逐字稿 ${formatTime(item.time)}`}
-            className="ml-1.5 px-1.5 py-0.5 rounded font-mono text-xs text-indigo-700 bg-indigo-50 hover:bg-indigo-100"
+            className="ml-1.5 px-1.5 py-0.5 min-h-0 min-w-0 touch:px-2.5 touch:py-1.5 rounded font-mono text-xs text-indigo-700 bg-indigo-50 hover:bg-indigo-100"
           >
             {formatTime(item.time)}
           </button>
@@ -53,7 +53,7 @@ const SummaryCard: React.FC<SummaryCardProps> = ({
   const toolClass = 'text-xs sm:text-sm font-medium px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1 text-slate-600 hover:bg-slate-100 disabled:opacity-50 disabled:pointer-events-none';
 
   return (
-    <section aria-labelledby="summary-title" className="bg-white rounded-xl shadow-sm border border-slate-200 p-6">
+    <section aria-labelledby="summary-title" className="bg-surface rounded-xl shadow-sm border border-slate-200 p-4 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="summary-title" className="text-lg font-semibold text-slate-800 flex items-center gap-2">
           <ListChecks className="w-5 h-5 text-indigo-600" />
