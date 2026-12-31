@@ -92,6 +92,16 @@ describe('localStorage 備份', () => {
     expect(backups()).toEqual([]);
   });
 
+  it('讀清單、搬備份的同時刪除：不會又被寫回去', async () => {
+    writeBackup(record('a'));
+    writeBackup(record('b'));
+    const reading = listTranscripts();
+    await deleteTranscripts(['a', 'b']);
+    await reading;
+    expect(await ids()).toEqual([]);
+    expect(backups()).toEqual([]);
+  });
+
   it('備份比較舊時不能蓋掉新的', async () => {
     writeBackup(record('a', { savedAt: Date.now() - 1000 }));
     await saveTranscript(record('a', { transcripts: [...segments, ...segments] }));

@@ -8,6 +8,7 @@ const restoreAfterReload = async (page: Page) => {
   await page.waitForTimeout(1500); // 自動保存停一秒才寫入
   await page.reload();
   await page.getByRole('button', { name: '打開' }).click();
+  await expect(page.locator('textarea').first()).toBeVisible();
 };
 
 test.describe('找回的逐字稿', () => {

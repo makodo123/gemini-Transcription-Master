@@ -3,7 +3,11 @@ import { test, expect, transcribe, meetingWav, restartButton, startButton, trans
 
 const list = (page: Page) => page.getByRole('region', { name: '保存的逐字稿' });
 const toggle = (page: Page) => page.getByRole('button', { name: /^保存的逐字稿（/ });
-const open = (page: Page, name: string) => page.getByRole('button', { name: `打開「${name}」` }).click();
+/** 打開並等它出現；逐字稿是非同步讀出來的，太早選音檔會被當成換檔 */
+const open = async (page: Page, name: string) => {
+  await page.getByRole('button', { name: `打開「${name}」` }).click();
+  await expect(page.locator('textarea').first()).toBeVisible();
+};
 
 test.describe('保留多份逐字稿', () => {
   test('轉錄別的檔案、重新轉錄都不會蓋掉之前的', async ({ page, openApp, gemini, dialogs }) => {

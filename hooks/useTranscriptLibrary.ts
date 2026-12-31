@@ -25,7 +25,19 @@ export const useTranscriptLibrary = (current: Current | null) => {
   // 上一次自動保存沒成功（空間不足、瀏覽器不允許）：離開這份逐字稿前要提醒下載
   const [saveFailed, setSaveFailed] = useState(false);
 
-  const refresh = useCallback(async () => setItems(await listTranscripts()), []);
+  // 讀清單期間發生的保存、改名、刪除：讀到的可能是之前的內容，讀完要再套用一次
+  const missedRef = useRef<Change[]>([]);
+  const readingRef = useRef(0);
+  const refresh = useCallback(async () => {
+    readingRef.current++;
+    const list = await listTranscripts();
+    setItems(missedRef.current.reduce(apply, list));
+    if (--readingRef.current === 0) missedRef.current = [];
+  }, []);
+  const applyChange = useCallback((change: Change) => {
+    if (readingRef.current > 0) missedRef.current.push(change);
+    setItems(list => apply(list, change));
+  }, []);
   useEffect(() => { refresh(); }, [refresh]);
 
   // 別的分頁保存、改名或刪除時，這裡的清單跟著變
@@ -37,15 +49,15 @@ export const useTranscriptLibrary = (current: Current | null) => {
       if ('reload' in e.data) {
         setKeepDays(loadKeepDays());
         refresh();
-      } else setItems(list => apply(list, e.data));
+      } else applyChange(e.data);
     };
     return () => {
       channelRef.current = null;
       channel.close();
     };
-  }, [refresh]);
+  }, [refresh, applyChange]);
   const changed = (change: Change) => {
-    setItems(list => apply(list, change));
+    applyChange(change);
     channelRef.current?.postMessage(change);
   };
 

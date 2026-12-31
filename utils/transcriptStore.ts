@@ -186,8 +186,17 @@ export const saveTranscript = async (saved: SavedTranscript): Promise<boolean> =
   }
 };
 
+// 讀清單時會把備份搬進 IndexedDB；刪除要等它搬完，剛刪掉的才不會又被寫回去
+let listing: Promise<unknown> = Promise.resolve();
+
 /** 保存的全部逐字稿，最近的在前；過期的順便刪掉 */
-export const listTranscripts = async (keepDays = loadKeepDays()): Promise<TranscriptInfo[]> => {
+export const listTranscripts = (keepDays = loadKeepDays()): Promise<TranscriptInfo[]> => {
+  const result = listing.then(() => readList(keepDays));
+  listing = result;
+  return result;
+};
+
+const readList = async (keepDays: number): Promise<TranscriptInfo[]> => {
   const infos = new Map<string, TranscriptInfo>();
   try {
     for (const { key, saved } of readBackups(keepDays)) {
@@ -242,6 +251,7 @@ export const renameTranscript = async (id: string, title: string): Promise<void>
 };
 
 export const deleteTranscripts = async (ids: string[]): Promise<void> => {
+  await listing;
   for (const { key, saved } of readBackups(0)) if (ids.includes(saved.id)) removeBackup(key);
   try {
     await withStore('readwrite', store => { for (const id of ids) store.delete(id); });
