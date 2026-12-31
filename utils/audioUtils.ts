@@ -112,7 +112,8 @@ export const pcmChunkToWav = (pcm: Int16Array, chunkIndex: number, chunkDuration
   header.setUint32(40, dataBytes, true);
 
   // Int16Array 依平台位元組序儲存；瀏覽器執行的平台皆為 little-endian，與 WAV 相同
-  return new Blob([header, data], { type: 'audio/wav' });
+  // 解碼結果都是一般的 ArrayBuffer，不是 SharedArrayBuffer（Blob 不收）
+  return new Blob([header, data as Int16Array<ArrayBuffer>], { type: 'audio/wav' });
 };
 
 /**

@@ -377,7 +377,7 @@ export const scanMp3 = async (file: File): Promise<FrameTable | null> => {
     pos = 10 + size + (id3[5] & 0x10 ? 10 : 0);
   }
 
-  let block = new Uint8Array(0);
+  let block: Uint8Array = new Uint8Array(0);
   let blockStart = 0;
   // 確保 [offset, offset + length) 在已讀入的區塊內
   const ensure = async (offset: number, length: number) => {
