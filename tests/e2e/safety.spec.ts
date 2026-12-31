@@ -3,13 +3,13 @@ import { test, expect, transcribe, meetingWav, startButton, continueButton, inva
 const speakers = (page: import('@playwright/test').Page) =>
   page.getByLabel('講者', { exact: true }).evaluateAll(is => is.map(i => (i as HTMLInputElement).value));
 
-test('全部刪光後還能復原，也不會跳出「找到上次的逐字稿」', async ({ page, openApp }) => {
+test('全部刪光後還能復原，保存的那一份也不會不見', async ({ page, openApp }) => {
   await openApp();
   await transcribe(page);
   await page.waitForTimeout(1500); // 讓自動保存寫入
   for (let i = 0; i < 3; i++) await page.getByRole('button', { name: '刪除這一句' }).first().click();
   await expect(page.getByText('逐字稿是空的')).toBeVisible();
-  await expect(page.getByText('找到上次的逐字稿：')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '保存的逐字稿（1）' })).toHaveAttribute('aria-expanded', 'false');
   await page.getByRole('button', { name: '復原' }).click();
   await expect(page.locator('textarea')).toHaveCount(1);
 });
@@ -85,7 +85,8 @@ test('自動保存的資料壞掉時不提示找回，頁面正常', async ({ pa
   })));
   await page.reload();
   await expect(page.getByRole('heading', { name: '上傳錄音' })).toBeVisible();
-  await expect(page.getByText('找到上次的逐字稿：')).toHaveCount(0);
+  await page.waitForTimeout(500);
+  await expect(page.getByRole('button', { name: /保存的逐字稿/ })).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 

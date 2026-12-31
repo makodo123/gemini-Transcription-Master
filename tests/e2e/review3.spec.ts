@@ -52,6 +52,6 @@ test('剛轉錄完馬上關掉或重新整理頁面，逐字稿仍找得回來',
   await page.getByText('完成！', { exact: true }).waitFor();
   await page.reload();
   expect(await progressInStorage(page)).toBeNull();
-  await expect(page.getByText(/找到上次的逐字稿/)).toBeVisible();
-  await expect(page.getByText(/共 3 句/)).toBeVisible();
+  await expect(page.getByRole('button', { name: '保存的逐字稿（1）' })).toBeVisible();
+  await expect(page.getByText(/・3 句/)).toBeVisible();
 });

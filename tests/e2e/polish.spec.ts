@@ -37,7 +37,7 @@ test.describe('找回的逐字稿', () => {
     const requests = gemini.requests.length;
     dialogs.answer = false;
     await restartButton(page).click();
-    await expect.poll(() => dialogs.last()).toContain('重新轉錄會清除目前的逐字稿');
+    await expect.poll(() => dialogs.last()).toContain('重新轉錄會再用一次 API 額度');
     await sleep(500);
     expect((await transcriptTexts(page))[0]).toBe('我改過的內容');
     expect(gemini.requests.length).toBe(requests);

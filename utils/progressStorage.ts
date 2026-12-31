@@ -17,9 +17,11 @@ interface SavedProgress {
   edges?: Record<number, ChunkEdges>;
   /** 最後由哪個分頁寫入 */
   owner?: string;
+  /** 自動保存的逐字稿是哪一份；續傳時接著更新同一份 */
+  transcriptId?: string;
 }
 
-export type ProgressSummary = Pick<SavedProgress, 'fileName' | 'fileSize' | 'processedChunks' | 'totalChunks'>;
+export type ProgressSummary = Pick<SavedProgress, 'fileName' | 'fileSize' | 'processedChunks' | 'totalChunks' | 'transcriptId'>;
 
 // 每個檔案各存一份，同時在好幾個分頁轉錄不同檔案時才不會互相覆蓋
 export const PROGRESS_KEY_PREFIX = 'transcription_progress:';
@@ -67,6 +69,7 @@ const parse = (value: unknown): SavedProgress | null => {
     Array.isArray(progress.completedChunks) ? progress.completedChunks.includes(i) : i < processedChunks);
   return {
     ...progress,
+    transcriptId: typeof progress.transcriptId === 'string' ? progress.transcriptId : undefined,
     completedChunks,
     processedChunks: completedChunks.length,
     speakers: Array.isArray(progress.speakers)
@@ -122,7 +125,8 @@ export const saveProgress = (
   completedChunks: number[],
   totalChunks: number,
   speakers: SpeakerHint[] = [],
-  edges: Record<number, ChunkEdges> = {}
+  edges: Record<number, ChunkEdges> = {},
+  transcriptId?: string
 ): void => {
   write({
     fileName,
@@ -134,6 +138,7 @@ export const saveProgress = (
     timestamp: Date.now(),
     speakers,
     edges,
+    transcriptId,
   });
 };
 

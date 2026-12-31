@@ -227,6 +227,8 @@ const toSegments = (items: (GeminiResponseItem | null)[], audioStart: number, ow
 };
 
 interface TranscribeOptions {
+  /** 這一段指定用哪個模型；沒給就用目前選的 */
+  model?: string;
   maxRetries?: number;
   retryDelay?: number;
   /** 遇到請求次數過多（429）時呼叫，讓呼叫端降低同時數 */
@@ -416,7 +418,7 @@ export const transcribeChunk = async (
       }
     }, timeoutMs, options?.signal);
 
-    const chosen = activeModel;
+    const chosen = options?.model ?? activeModel;
     let model = chosen;
     let response;
     try {
@@ -520,7 +522,7 @@ export const transcribeChunk = async (
   }
   }, chunkIndex, options).catch(error => {
     // 選的模型額度用完、臨時改用的又一直忙：當成額度用完，整份暫停並保留進度，不要一段一段標成失敗
-    const quotaError = options?.switchOnQuota && isOverloadedError(error) ? exhausted.get(activeModel) : undefined;
+    const quotaError = options?.switchOnQuota && isOverloadedError(error) ? exhausted.get(options.model ?? activeModel) : undefined;
     throw quotaError ?? error;
   });
 };

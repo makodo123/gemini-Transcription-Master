@@ -171,7 +171,7 @@ export const matchedText = (tail: TranscriptSegment[], head: TranscriptSegment[]
   }));
 
 /** 這一句的內容有多少已經在另外這幾句裡（0–1）；另一邊可能把它分成兩句，或和別句合成一句 */
-const coverage = (segment: TranscriptSegment, others: (TranscriptSegment | undefined)[]): number => {
+export const coverage = (segment: TranscriptSegment, others: (TranscriptSegment | undefined)[]): number => {
   const text = normalize(segment.text);
   if (text.length < MIN_DUPLICATE_LENGTH) return others.length > 0 ? 1 : 0;
   const texts = others.map(s => normalize(s?.text ?? ''));

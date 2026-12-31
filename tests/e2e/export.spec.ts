@@ -62,22 +62,24 @@ test('TXT 可以不含時間戳記', async ({ page, openApp }) => {
   expect(await downloaded(page, '下載 TXT')).toBe('講者 1: 第0段\n講者 1: 第1段\n講者 1: 第2段');
 });
 
-test.describe('防止誤刪還沒下載的逐字稿', () => {
-  test('重新轉錄、換檔前先確認，取消就什麼都不變', async ({ page, openApp, gemini, dialogs }) => {
+test.describe('還沒下載的逐字稿不會不見', () => {
+  test('重新轉錄前先確認；換檔不用問，原本那份留在保存的清單', async ({ page, openApp, gemini, dialogs }) => {
     await openApp();
     await transcribe(page);
     dialogs.answer = false;
     const before = gemini.requests.length;
 
     await restartButton(page).click();
-    await expect.poll(() => dialogs.last()).toContain('重新轉錄會清除目前的逐字稿，並重新使用 API 額度');
+    await expect.poll(() => dialogs.last()).toContain('重新轉錄會再用一次 API 額度');
     expect(await transcriptTexts(page)).toHaveLength(3);
     expect(gemini.requests.length).toBe(before);
 
     await page.setInputFiles('input[type=file]', meetingWav(900));
-    await expect.poll(() => dialogs.last()).toContain('換成新的檔案會清除目前的逐字稿');
-    await expect(page.getByRole('heading', { name: 'meeting-660s.wav' })).toBeVisible();
-    expect(await transcriptTexts(page)).toHaveLength(3);
+    await expect(page.getByText('meeting-900s.wav')).toBeVisible();
+    expect(await transcriptTexts(page)).toHaveLength(0);
+    expect(dialogs.messages).toHaveLength(1);
+    await page.getByRole('button', { name: '打開「meeting-660s.wav」' }).click();
+    await expect.poll(() => transcriptTexts(page)).toHaveLength(3);
   });
 
   test('關閉頁面前提醒', async ({ page, openApp, dialogs }) => {
@@ -108,10 +110,10 @@ test.describe('自動保存', () => {
     await page.waitForTimeout(1500); // 自動保存停一秒才寫入
 
     await page.reload();
-    await expect(page.getByText('找到上次的逐字稿：')).toBeVisible();
-    await expect(page.getByText(/共 3 句/)).toBeVisible();
+    await expect(page.getByRole('button', { name: '保存的逐字稿（1）' })).toBeVisible();
+    await expect(page.getByText(/・3 句/)).toBeVisible();
     await page.getByRole('button', { name: '打開' }).click();
-    expect(await transcriptTexts(page)).toEqual(['改過還沒下載的內容', '第1段', '第2段']);
+    await expect.poll(() => transcriptTexts(page)).toEqual(['改過還沒下載的內容', '第1段', '第2段']);
     await expect(page.getByLabel('原始音檔')).toHaveCount(0); // 還沒有音檔
 
     await page.setInputFiles('input[type=file]', meetingWav());
@@ -119,13 +121,17 @@ test.describe('自動保存', () => {
     expect(await transcriptTexts(page)).toEqual(['改過還沒下載的內容', '第1段', '第2段']);
   });
 
-  test('可以刪除上次的逐字稿', async ({ page, openApp }) => {
+  test('可以刪除保存的逐字稿', async ({ page, openApp }) => {
     await openApp();
     await transcribe(page);
     await page.waitForTimeout(1500);
     await page.reload();
-    await page.getByRole('button', { name: '刪除', exact: true }).click();
-    await expect(page.getByText('找到上次的逐字稿：')).toHaveCount(0);
-    expect(await page.evaluate(() => localStorage.getItem('transcription_last'))).toBeNull();
+    await page.getByRole('button', { name: '刪除「meeting-660s.wav」' }).click();
+    await expect(page.getByRole('button', { name: /保存的逐字稿/ })).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByRole('heading', { name: '上傳錄音' })).toBeVisible();
+    await page.waitForTimeout(500);
+    await expect(page.getByRole('button', { name: /保存的逐字稿/ })).toHaveCount(0);
+    expect(await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('transcription_last')))).toEqual([]);
   });
 });

@@ -1,78 +1,143 @@
 // @vitest-environment jsdom
+import 'fake-indexeddb/auto';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { saveLastTranscript, loadLastTranscript, clearLastTranscript } from '../../utils/transcriptStore';
+import {
+  deleteTranscripts, listTranscripts, loadKeepDays, openTranscript, renameTranscript, saveKeepDays, SavedTranscript, saveTranscript, writeBackup,
+} from '../../utils/transcriptStore';
 
 const segments = [{ id: 'a', speaker: 'A', timestamp: '00:01', startTimeSeconds: 1, text: '第一段' }];
+const record = (id: string, extra: Partial<SavedTranscript> = {}): SavedTranscript =>
+  ({ id, fileName: `${id}.mp3`, fileSize: 1000, transcripts: segments, savedAt: Date.now(), ...extra });
+const DAY = 24 * 60 * 60 * 1000;
+const backups = () => Object.keys(localStorage).filter(k => k.startsWith('transcription_last'));
+const ids = async () => (await listTranscripts()).map(i => i.id);
 
-beforeEach(() => localStorage.clear());
-afterEach(() => vi.useRealTimers());
+beforeEach(async () => {
+  localStorage.clear();
+  await deleteTranscripts((await listTranscripts(0)).map(i => i.id));
+});
+afterEach(() => vi.restoreAllMocks());
 
-describe('transcriptStore', () => {
-  it('保存後可以讀回，包含檔名、大小與時間', () => {
-    saveLastTranscript('meeting.mp3', 1000, segments);
-    expect(loadLastTranscript()).toMatchObject({ fileName: 'meeting.mp3', fileSize: 1000, transcripts: segments });
-    expect(loadLastTranscript()!.savedAt).toBeGreaterThan(0);
+describe('保存多份逐字稿', () => {
+  it('每份各自保存，最近的在前；可以打開、更新、刪除', async () => {
+    const now = Date.now();
+    await saveTranscript(record('a', { savedAt: now - 1000 }));
+    await saveTranscript(record('b', { savedAt: now, totalChunks: 5 }));
+    expect(await listTranscripts()).toMatchObject([{ id: 'b', count: 1, hasSummary: false }, { id: 'a', fileName: 'a.mp3' }]);
+    expect(await openTranscript('b')).toMatchObject({ fileName: 'b.mp3', transcripts: segments, totalChunks: 5 });
+
+    await saveTranscript(record('a', { savedAt: now + 1000, transcripts: [...segments, ...segments] }));
+    expect(await listTranscripts()).toMatchObject([{ id: 'a', count: 2 }, { id: 'b', count: 1 }]);
+
+    await deleteTranscripts(['a']);
+    expect(await ids()).toEqual(['b']);
+    expect(await openTranscript('a')).toBeNull();
   });
 
-  it('沒有保存、空的或壞掉的資料都回傳 null', () => {
-    expect(loadLastTranscript()).toBeNull();
-    saveLastTranscript('x.mp3', 1, []);
-    expect(loadLastTranscript()).toBeNull();
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    localStorage.setItem('transcription_last', '{broken');
-    expect(loadLastTranscript()).toBeNull();
+  it('取的名稱在之後自動保存時不會不見；清空就回到檔名', async () => {
+    await saveTranscript(record('a'));
+    await renameTranscript('a', ' 週會 ');
+    await saveTranscript(record('a'));
+    expect((await listTranscripts())[0].title).toBe('週會');
+    await renameTranscript('a', '  ');
+    expect((await listTranscripts())[0].title).toBeUndefined();
   });
 
-  it('記得分成幾段；舊版沒有或不合理時當作不知道', () => {
-    saveLastTranscript('meeting.mp3', 1000, segments, 5);
-    expect(loadLastTranscript()!.totalChunks).toBe(5);
-    for (const totalChunks of [undefined, 0, -1, 'x']) {
-      localStorage.setItem('transcription_last', JSON.stringify({ fileName: 'a.mp3', fileSize: 1, transcripts: segments, savedAt: Date.now(), totalChunks }));
-      expect(loadLastTranscript()!.totalChunks).toBeUndefined();
-    }
-  });
-
-  it('摘要一起保存；格式壞掉時只丟掉摘要，逐字稿還在', () => {
+  it('摘要一起保存；格式壞掉時只丟掉摘要，逐字稿還在', async () => {
     const summary = { overview: '討論菜單', points: [{ text: '加一道湯', time: 5 }], decisions: [], todos: [{ text: '試煮', owner: '小林', due: '星期五' }], questions: [], basis: 'x' };
-    saveLastTranscript('meeting.mp3', 1000, segments, 5, summary);
-    expect(loadLastTranscript()!.summary).toEqual(summary);
-    for (const broken of [5, { ...summary, points: null }, { ...summary, todos: [{ text: 1 }] }, { ...summary, basis: undefined }, { ...summary, points: [{ text: 'a', time: 'x' }] }]) {
-      saveLastTranscript('meeting.mp3', 1000, segments, 5, broken as never);
-      expect(loadLastTranscript()!.summary).toBeUndefined();
-      expect(loadLastTranscript()!.transcripts).toEqual(segments);
+    await saveTranscript(record('a', { summary }));
+    expect((await openTranscript('a'))!.summary).toEqual(summary);
+    expect((await listTranscripts())[0].hasSummary).toBe(true);
+    for (const broken of [5, { ...summary, points: null }, { ...summary, todos: [{ text: 1 }] }, { ...summary, basis: undefined }]) {
+      await saveTranscript(record('a', { summary: broken as never }));
+      const saved = await openTranscript('a');
+      expect(saved!.summary).toBeUndefined();
+      expect(saved!.transcripts).toEqual(segments);
+    }
+  });
+});
+
+describe('保存期限', () => {
+  it('預設 7 天沒有修改就刪除；可以改成 30 天或不自動刪除', async () => {
+    const old = async () => {
+      await saveTranscript(record('week', { savedAt: Date.now() - 8 * DAY }));
+      await saveTranscript(record('month', { savedAt: Date.now() - 31 * DAY }));
+    };
+    await old();
+    saveKeepDays(0);
+    expect(await ids()).toEqual(['week', 'month']);
+    saveKeepDays(30);
+    expect(await ids()).toEqual(['week']);
+    saveKeepDays(7);
+    expect(await ids()).toEqual([]);
+    saveKeepDays(0);
+    expect(await ids()).toEqual([]); // 真的刪掉了，不只是沒列出來
+  });
+
+  it('設定壞掉時用預設的 7 天', () => {
+    localStorage.setItem('transcript_keep_days', 'x');
+    expect(loadKeepDays()).toBe(7);
+  });
+});
+
+describe('localStorage 備份', () => {
+  it('關掉頁面時的備份，下次打開會搬進清單', async () => {
+    await saveTranscript(record('a', { savedAt: 1000 + Date.now() - DAY }));
+    await renameTranscript('a', '週會');
+    writeBackup(record('a', { transcripts: [...segments, ...segments] }));
+    writeBackup(record('b'));
+    expect(await listTranscripts()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'a', count: 2, title: '週會' }), expect.objectContaining({ id: 'b' }),
+    ]));
+    expect(backups()).toEqual([]);
+  });
+
+  it('備份比較舊時不能蓋掉新的', async () => {
+    writeBackup(record('a', { savedAt: Date.now() - 1000 }));
+    await saveTranscript(record('a', { transcripts: [...segments, ...segments] }));
+    expect((await listTranscripts())[0].count).toBe(2);
+  });
+
+  it('舊版保存的那一份也搬過來，不會搬成兩份', async () => {
+    const legacy = JSON.stringify({ fileName: 'old.mp3', fileSize: 1, transcripts: segments, savedAt: Date.now() });
+    for (let i = 0; i < 2; i++) {
+      localStorage.setItem('transcription_last', legacy);
+      expect(await listTranscripts()).toMatchObject([{ fileName: 'old.mp3', count: 1 }]);
     }
   });
 
-  it('可以刪除', () => {
-    saveLastTranscript('meeting.mp3', 1000, segments);
-    clearLastTranscript();
-    expect(loadLastTranscript()).toBeNull();
-  });
-});
-
-describe('transcriptStore 保存期限', () => {
-  it('超過 7 天自動刪除', () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
-    saveLastTranscript('meeting.mp3', 1000, segments);
-    vi.setSystemTime(new Date('2026-01-07T23:00:00Z'));
-    expect(loadLastTranscript()).not.toBeNull();
-    vi.setSystemTime(new Date('2026-01-08T00:00:01Z'));
-    expect(loadLastTranscript()).toBeNull();
-    expect(localStorage.getItem('transcription_last')).toBeNull();
-  });
-});
-
-describe('transcriptStore 壞掉的資料', () => {
-  const put = (value: unknown) => localStorage.setItem('transcription_last', JSON.stringify(value));
   it.each([
-    ['段落是 null', { fileName: 'a.mp3', fileSize: 1, savedAt: Date.now(), transcripts: [null] }],
-    ['時間不是數字', { fileName: 'a.mp3', fileSize: 1, savedAt: Date.now(), transcripts: [{ speaker: 'A', text: 't', startTimeSeconds: 'x' }] }],
-    ['沒有檔名', { savedAt: Date.now(), transcripts: segments }],
-    ['整份是 null', null],
-  ])('%s：當作沒有，並清掉', (_, value) => {
-    put(value);
-    expect(loadLastTranscript()).toBeNull();
-    expect(localStorage.getItem('transcription_last')).toBeNull();
+    ['不是 JSON', '{broken'],
+    ['段落是 null', JSON.stringify({ fileName: 'a.mp3', fileSize: 1, savedAt: Date.now(), transcripts: [null] })],
+    ['沒有檔名', JSON.stringify({ savedAt: Date.now(), transcripts: segments })],
+    ['沒有內容', JSON.stringify({ fileName: 'a.mp3', fileSize: 1, savedAt: Date.now(), transcripts: [] })],
+    ['整份是 null', 'null'],
+  ])('%s：當作沒有，並清掉', async (_, value) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    localStorage.setItem('transcription_last', value);
+    expect(await listTranscripts()).toEqual([]);
+    expect(backups()).toEqual([]);
+  });
+
+  it('不能用 IndexedDB 時改存在備份，清單、打開、改名、刪除照常', async () => {
+    vi.resetModules();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(indexedDB, 'open').mockImplementation(() => { throw new Error('blocked'); });
+    const store = await import('../../utils/transcriptStore');
+    expect(await store.saveTranscript(record('a'))).toBe(true);
+    await store.renameTranscript('a', '週會');
+    expect(await store.listTranscripts()).toMatchObject([{ id: 'a', title: '週會' }]);
+    expect((await store.openTranscript('a'))!.transcripts).toEqual(segments);
+    await store.deleteTranscripts(['a']);
+    expect(await store.listTranscripts()).toEqual([]);
+  });
+
+  it('兩邊都存不進去時回報沒有存好', async () => {
+    vi.resetModules();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(indexedDB, 'open').mockImplementation(() => { throw new Error('blocked'); });
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('full'); });
+    const store = await import('../../utils/transcriptStore');
+    expect(await store.saveTranscript(record('a'))).toBe(false);
   });
 });

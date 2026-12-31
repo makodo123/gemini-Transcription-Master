@@ -6,6 +6,8 @@ import SpeakerPanel from './SpeakerPanel';
 import FindReplacePanel from './FindReplacePanel';
 import ChunkDivider from './ChunkDivider';
 import DownloadMenu from './DownloadMenu';
+import AudioPlayer from './AudioPlayer';
+import { RedoState } from '../hooks/useTranscription';
 import { assignSpeakerColors, SPEAKER_COLORS } from '../utils/speakerColors';
 import { chunkIndexOf, speakersByChunk } from '../utils/speakerSwap';
 
@@ -25,6 +27,13 @@ interface TranscriptPanelProps {
   onRenameSpeaker: (from: string, to: string) => void;
   /** 把某一段（每 5 分鐘；toEnd：從這段到結尾）裡的兩位講者互換 */
   onSwapSpeakers: (chunk: number, a: string, b: string, toEnd?: boolean) => void;
+  /** 單獨重轉某一段；現在不能重轉（沒有音檔、還沒轉完等）時不給 */
+  onRedoChunk?: (chunk: number, model: string) => void;
+  onCancelRedo: () => void;
+  /** 正在重轉哪一段，或剛才為什麼失敗 */
+  redo: RedoState | null;
+  /** 目前選的轉錄模型 */
+  model: string;
   /** 逐字稿內容全部取代 */
   onReplaceAll: (query: string, replacement: string) => void;
   onUpdateSegment: (index: number, field: keyof TranscriptSegment, value: string | number) => void;
@@ -40,7 +49,7 @@ interface TranscriptPanelProps {
 /** 逐字稿結果：工具列（改講者、複製、下載）與每一段的編輯欄 */
 const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
   transcripts, totalChunks, jumpTo, audioUrl, isBusy, speakers, includeTimestamps, copyNotice,
-  onIncludeTimestampsChange, onRenameSpeaker, onSwapSpeakers, onReplaceAll, onUpdateSegment, onDeleteSegment, undoLabel, onUndo, onCopy, onDownloadTxt, onDownloadSrt,
+  onIncludeTimestampsChange, onRenameSpeaker, onSwapSpeakers, onRedoChunk, onCancelRedo, redo, model, onReplaceAll, onUpdateSegment, onDeleteSegment, undoLabel, onUndo, onCopy, onDownloadTxt, onDownloadSrt,
 }) => {
   // 改講者與搜尋取代一次只開一個，畫面才不會太高
   const [openPanel, setOpenPanel] = useState<'speakers' | 'find' | null>(null);
@@ -123,6 +132,25 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
   const lastChunk = transcripts.length > 0 ? chunkIndexOf(transcripts[transcripts.length - 1].startTimeSeconds, totalChunks) : 0;
   const multiChunk = lastChunk > 0;
 
+  const divider = (chunk: number, isEmpty = false) => (
+    <ChunkDivider
+      key={`chunk-${chunk}`}
+      chunk={chunk}
+      speakers={chunkSpeakers.get(chunk) ?? []}
+      canSwapToEnd={chunk > 0 && chunk < lastChunk}
+      onSwap={onSwapSpeakers}
+      isEmpty={isEmpty}
+      onRedo={multiChunk || isEmpty ? onRedoChunk : undefined}
+      onCancelRedo={onCancelRedo}
+      redo={redo?.chunk === chunk ? redo : null}
+      redoBusy={!!redo && !redo.failed}
+      model={model}
+    />
+  );
+  // 整段都沒有文字的（可能是漏轉）也要看得到，才能重轉那一段
+  const emptyChunks = (from: number, to: number) =>
+    onRedoChunk ? Array.from({ length: Math.max(0, to - from) }, (_, i) => divider(from + i, true)) : [];
+
   return (
     <div className="bg-surface rounded-xl shadow-lg border border-slate-200">
       {/* 桌機工具列固定在畫面頂端，往下捲也能下載；整份逐字稿跟著頁面捲動，不再有第二層捲軸 */}
@@ -176,16 +204,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
       {(canPlay || undoLabel) && (
         <div className="px-4 sm:px-6 py-1.5 border-b border-slate-100 bg-slate-50 sticky z-10 space-y-1.5" style={{ top: playerTop }}>
         {audioUrl && playable && (
-          <audio
-            ref={audioRef}
-            src={audioUrl}
-            controls
-            preload="metadata"
-            aria-label="原始音檔"
-            onTimeUpdate={e => setCurrentTime(e.currentTarget.currentTime)}
-            onError={() => setPlayable(false)}
-            className="w-full h-9"
-          />
+          <AudioPlayer src={audioUrl} audioRef={audioRef} onTimeUpdate={setCurrentTime} onError={() => setPlayable(false)} />
         )}
         {undoLabel && (
           <div role="status" className="flex items-center gap-3 text-sm text-slate-600">
@@ -205,13 +224,13 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
       <div ref={listRef} className="divide-y divide-slate-100 p-2 sm:p-4">
         {transcripts.map((segment, idx) => {
           const chunk = chunkIndexOf(segment.startTimeSeconds, totalChunks);
-          const firstOfChunk = idx === 0 || chunkIndexOf(transcripts[idx - 1].startTimeSeconds, totalChunks) !== chunk;
+          const previousChunk = idx === 0 ? -1 : chunkIndexOf(transcripts[idx - 1].startTimeSeconds, totalChunks);
+          const firstOfChunk = previousChunk !== chunk;
           const speakersHere = chunkSpeakers.get(chunk) ?? [];
           return (
             <React.Fragment key={segment.id ?? idx}>
-              {firstOfChunk && (multiChunk || speakersHere.length >= 2) && (
-                <ChunkDivider chunk={chunk} speakers={speakersHere} canSwapToEnd={idx > 0 && chunk < lastChunk} onSwap={onSwapSpeakers} />
-              )}
+              {firstOfChunk && emptyChunks(previousChunk + 1, chunk)}
+              {firstOfChunk && (multiChunk || speakersHere.length >= 2) && divider(chunk)}
               <TranscriptRow
                 segment={segment}
                 index={idx}
@@ -225,6 +244,8 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
             </React.Fragment>
           );
         })}
+
+        {transcripts.length > 0 && emptyChunks(lastChunk + 1, totalChunks ?? 0)}
 
         {transcripts.length === 0 && !isBusy && (
           <p className="py-8 text-center text-sm text-slate-500">逐字稿是空的。按上方的「復原」可以找回刪掉的句子。</p>

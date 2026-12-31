@@ -6,9 +6,11 @@ import AppHeader from './components/AppHeader';
 import UploadCard from './components/UploadCard';
 import StatusCard from './components/StatusCard';
 import InstallApp from './components/InstallApp';
+import SavedTranscripts from './components/SavedTranscripts';
 import SummaryCard from './components/SummaryCard';
 import TranscriptPanel from './components/TranscriptPanel';
 import { useSummary } from './hooks/useSummary';
+import { useTranscriptLibrary } from './hooks/useTranscriptLibrary';
 import { useWakeLock } from './hooks/useWakeLock';
 import { useTranscription } from './hooks/useTranscription';
 import { resetModelSelection, setPreferredModel, validateApiKey } from './services/geminiService';
@@ -16,7 +18,7 @@ import { clearProgress, listProgress, ProgressSummary, PROGRESS_KEY_PREFIX } fro
 import { findRunning } from './utils/runLock';
 import { loadSpeedHistory } from './utils/speedHistory';
 import { toPlainText, baseFileName, downloadText } from './utils/transcriptExport';
-import { saveLastTranscript, loadLastTranscript, clearLastTranscript } from './utils/transcriptStore';
+import { TranscriptInfo } from './utils/transcriptStore';
 import { openedByShare, takeSharedFile } from './utils/sharedFile';
 import { toSummaryText } from './utils/summaryText';
 import { loadSpeakerHints, saveSpeakerHints } from './utils/speakerHints';
@@ -42,8 +44,6 @@ function App() {
   const [pending, setPending] = useState(listProgress);
   // 其中沒有在任何分頁轉錄的；還沒查好之前是空的，避免閃一下又消失
   const [idlePending, setIdlePending] = useState<ProgressSummary[]>([]);
-  // 自動保存的上一份逐字稿（重新打開頁面時可以找回）
-  const [savedTranscript, setSavedTranscript] = useState(() => loadLastTranscript());
   // 目前逐字稿屬於哪個檔案：選了檔就是那個檔；找回的逐字稿在選檔前沿用保存時的資訊
   const [restoredFrom, setRestoredFrom] = useState<{ fileName: string; fileSize: number } | null>(null);
   // 最新選的檔案；讀長度期間又換檔時，舊檔的結果就不採用
@@ -90,6 +90,7 @@ function App() {
   const audioUrl = useMemo(() => (file ? URL.createObjectURL(file) : null), [file]);
   useEffect(() => () => { if (audioUrl) URL.revokeObjectURL(audioUrl); }, [audioUrl]);
   const { status, isBusy, transcripts, failedCount } = transcription;
+  const isRedoing = !!transcription.redo && !transcription.redo.failed;
   const hasUnexported = transcripts.length > 0 && transcripts !== exportedTranscripts;
   const { summary, ...summaryState } = useSummary(transcripts, apiKey, quotaSwitch);
   // 最後一次下載或複製的摘要；和目前的不同，代表還沒帶走
@@ -109,6 +110,16 @@ function App() {
   const sameFile = (a: { fileName: string; fileSize: number } | null, b: { fileName: string; fileSize: number } | null) =>
     !!a && !!b && a.fileName === b.fileName && a.fileSize === b.fileSize;
   const currentFile = file && { fileName: file.name, fileSize: file.size };
+  // 目前這份逐字稿和摘要自動保存；每次轉錄各存一份
+  const owner = currentFile ?? restoredFrom;
+  const library = useTranscriptLibrary(owner && transcription.transcriptId ? {
+    ...owner, id: transcription.transcriptId, transcripts, totalChunks: transcription.totalChunks, summary: summary ?? undefined,
+  } : null);
+  // 還沒轉完的不列出來，交給續傳的提醒處理（舊版的進度沒有編號，用檔案認）
+  const savedItems = library.items.filter(i => !pending.some(p => (p.transcriptId ? p.transcriptId === i.id : sameFile(p, i))));
+  // 使用者取過名稱就用它當下載的檔名
+  const savedTitle = library.items.find(i => i.id === transcription.transcriptId)?.title;
+  const exportName = savedTitle?.replace(/[\\/:*?"<>|]/g, '_') ?? baseFileName(owner?.fileName);
   const pendingForFile = pending.find(p => sameFile(p, currentFile)) ?? null;
   const pendingOthers = idlePending.filter(p => !sameFile(p, currentFile));
 
@@ -163,62 +174,54 @@ function App() {
       window.alert('這個檔案正在另一個分頁轉錄，不能捨棄它的進度。');
     } else if (window.confirm(`確定要捨棄「${target.fileName}」未完成的轉錄嗎？已完成的段落也會一起刪除。`)) {
       clearProgress(target.fileName, target.fileSize);
+      if (target.transcriptId && target.transcriptId !== transcription.transcriptId) library.remove([target.transcriptId]);
     }
     refreshPending();
   };
 
   // 轉錄中、或有還沒下載的逐字稿時，關閉或重新整理頁面前先提醒
   useEffect(() => {
-    if (!isBusy && !hasUnsaved) return;
+    if (!isBusy && !isRedoing && !hasUnsaved) return;
     const warn = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = '';
     };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [isBusy, hasUnsaved]);
+  }, [isBusy, isRedoing, hasUnsaved]);
 
-  // 逐字稿有變動就自動保存（停一秒再存，打字時不會一直寫入）
-  const transcriptOwner = currentFile ?? restoredFrom;
-  useEffect(() => {
-    if (transcripts.length === 0 || !transcriptOwner) return;
-    const cancel = () => {
-      clearTimeout(timer);
-      window.removeEventListener('pagehide', save);
-    };
-    const save = () => {
-      cancel();
-      saveLastTranscript(transcriptOwner.fileName, transcriptOwner.fileSize, transcripts, transcription.totalChunks, summary ?? undefined);
-    };
-    const timer = setTimeout(save, 1000);
-    // 這一秒內就關掉頁面：馬上存，否則剛轉錄完成（進度已清除）的逐字稿會整份消失
-    window.addEventListener('pagehide', save);
-    return cancel;
-  }, [transcripts, summary, transcription.totalChunks, transcriptOwner?.fileName, transcriptOwner?.fileSize]);
-
-  // 畫面上沒有逐字稿時（例如換了新檔案），重新讀取保存的那一份，提供找回
-  const hasTranscripts = transcripts.length > 0;
-  useEffect(() => {
-    if (!hasTranscripts) setSavedTranscript(loadLastTranscript());
-  }, [hasTranscripts]);
-
-  const openSavedTranscript = () => {
-    if (!savedTranscript) return;
-    if (transcripts.length > 0 && !confirmDiscard('打開上次的逐字稿')) return;
-    transcription.restore(savedTranscript.transcripts, savedTranscript.totalChunks);
-    replaceSummary(savedTranscript.summary);
-    setRestoredFrom({ fileName: savedTranscript.fileName, fileSize: savedTranscript.fileSize });
+  /** 換掉目前的逐字稿之前，沒有自動保存成功的先確認；存好的隨時可以從「保存的逐字稿」打開 */
+  const openSaved = async (id: string) => {
+    if (library.saveFailed && !confirmDiscard('打開另一份逐字稿')) return;
+    const saved = await library.open(id);
+    if (!saved) {
+      window.alert('這份逐字稿已經刪除，打不開了。');
+      return;
+    }
+    transcription.restore(saved.id, saved.transcripts, saved.totalChunks);
+    replaceSummary(saved.summary);
+    setRestoredFrom({ fileName: saved.fileName, fileSize: saved.fileSize });
     setFile(null);
     selectedFileRef.current = null;
     setFileDuration(null);
     setExportedTranscripts(null);
-    setSavedTranscript(null);
   };
 
-  const deleteSavedTranscript = () => {
-    if (!window.confirm('確定要刪除上次的逐字稿嗎？刪除後無法找回。')) return;
-    clearLastTranscript();
-    setSavedTranscript(null);
+  const deleteSaved = (targets: TranscriptInfo[]) => {
+    const what = targets.length > 1 ? `保存的 ${targets.length} 份逐字稿` : `「${targets[0].title ?? targets[0].fileName}」`;
+    const onScreen = targets.some(t => t.id === transcription.transcriptId);
+    if (!window.confirm(`確定要刪除${what}嗎？${onScreen ? '畫面上的逐字稿也會清掉。' : ''}刪除後無法找回。`)) return;
+    library.remove(targets.map(t => t.id));
+    if (!onScreen) return;
+    transcription.reset();
+    replaceSummary();
+    setRestoredFrom(null);
+  };
+
+  const changeKeepDays = (days: number) => {
+    const expired = library.expiredBy(days).length;
+    if (expired > 0 && !window.confirm(`有 ${expired} 份逐字稿超過 ${days} 天沒有修改，改了之後會馬上刪除，無法找回。確定要改嗎？`)) return;
+    library.changeKeepDays(days);
   };
 
   /** 會清掉目前逐字稿的動作先確認；已下載且沒再修改就不用問 */
@@ -248,7 +251,7 @@ function App() {
       });
       return;
     }
-    if (!confirmDiscard('換成新的檔案')) return;
+    if (library.saveFailed && !confirmDiscard('換成新的檔案')) return;
     if (file && hasHintNames(speakerHints)) setHintsFromBefore(true);
     setRestoredFrom(null);
     setFile(selected);
@@ -275,7 +278,7 @@ function App() {
     });
   }, []);
 
-  useWakeLock(isBusy || summaryState.isLoading);
+  useWakeLock(isBusy || isRedoing || summaryState.isLoading);
 
   // 選檔後的長度、段數與預估時間；預估依這台裝置上次的轉錄速度
   const fileEstimate = useMemo(() => {
@@ -299,7 +302,9 @@ function App() {
     setHintsFromBefore(false);
     if (startLabel !== '重新轉錄') {
       transcription.start('start');
-    } else if (confirmDiscard('重新轉錄', '，並重新使用 API 額度')) {
+    } else if (library.saveFailed ? confirmDiscard('重新轉錄', '，並重新使用 API 額度') : !hasUnsaved || window.confirm(
+      '重新轉錄會再用一次 API 額度。\n\n目前這份會留在「保存的逐字稿」，不會被蓋掉。確定要繼續嗎？'
+    )) {
       setRestoredFrom(null);
       replaceSummary();
       transcription.start('restart');
@@ -312,6 +317,7 @@ function App() {
       `確定要從頭開始嗎？已完成的 ${pendingForFile.processedChunks} / ${pendingForFile.totalChunks} 段會刪除，重新轉錄會再用一次 API 額度。`
     )) return;
     setHintsFromBefore(false);
+    if (pendingForFile.transcriptId) library.remove([pendingForFile.transcriptId]);
     replaceSummary();
     transcription.start('restart');
   };
@@ -333,7 +339,7 @@ function App() {
   const downloadFile = async (extension: string, content: () => string) => {
     if (missing && !window.confirm(`還有 ${missing}，下載的檔案會缺少這些段落。\n\n仍要下載嗎？`)) return;
     // 找回的逐字稿還沒選音檔時，沿用保存時的原檔名
-    if (await downloadText(`${baseFileName(file?.name ?? restoredFrom?.fileName)}.${extension}`, content())) setExportedTranscripts(transcripts);
+    if (await downloadText(`${exportName}.${extension}`, content())) setExportedTranscripts(transcripts);
   };
 
   const noticeTimerRef = useRef<number | undefined>(undefined);
@@ -380,7 +386,7 @@ function App() {
     return copied;
   };
   const downloadSummary = async () => {
-    if (await downloadText(`${baseFileName(file?.name ?? restoredFrom?.fileName)}-摘要.txt`, toSummaryText(summary!))) setExportedSummary(summary);
+    if (await downloadText(`${exportName}-摘要.txt`, toSummaryText(summary!))) setExportedSummary(summary);
   };
   const summaryBlocked = isBusy ? '轉錄完成或停止後才能產生摘要。'
     : !apiKey ? '請先按右上角的「設定 API Key」，才能產生摘要。'
@@ -401,19 +407,22 @@ function App() {
       <AppHeader apiKey={apiKey} onOpenKeySettings={() => setKeyModalOpen(true)} />
 
       <main className="w-full max-w-4xl space-y-6">
-        {/* 上次自動保存的逐字稿；同一個檔案還有未完成的轉錄時，交給續傳提醒處理 */}
-        {savedTranscript && !showTranscriptPanel && !isBusy &&
-          !pending.some(p => sameFile(p, savedTranscript)) && (
-          <div className="p-4 rounded-xl bg-indigo-50 border border-indigo-200 text-sm text-indigo-900 flex flex-wrap items-center gap-x-4 gap-y-2">
-            <p className="flex-grow">
-              找到上次的逐字稿：<span className="font-medium break-all">{savedTranscript.fileName}</span>
-              （{new Date(savedTranscript.savedAt).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}，共 {savedTranscript.transcripts.length} 句）。打開後再選同一個音檔，就能邊聽邊校對。逐字稿只存在這台裝置的瀏覽器，7 天後自動刪除；只保留最近一份，轉錄其他檔案後會被取代。
-            </p>
-            <div className="flex gap-2">
-              <button onClick={openSavedTranscript} className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-medium">打開</button>
-              <button onClick={deleteSavedTranscript} className="px-3 py-1.5 rounded-lg text-indigo-700 hover:bg-indigo-100">刪除</button>
-            </div>
-          </div>
+        {library.saveFailed && transcripts.length > 0 && (
+          <p role="alert" className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-sm text-amber-900">
+            瀏覽器的儲存空間不足或不允許保存，這份逐字稿沒有自動保存，請記得下載。
+          </p>
+        )}
+        {!isBusy && (
+          <SavedTranscripts
+            items={savedItems}
+            currentId={transcripts.length > 0 ? transcription.transcriptId : null}
+            collapsed={showTranscriptPanel}
+            keepDays={library.keepDays}
+            onOpen={openSaved}
+            onRename={library.rename}
+            onDelete={deleteSaved}
+            onKeepDaysChange={changeKeepDays}
+          />
         )}
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -491,6 +500,11 @@ function App() {
             onIncludeTimestampsChange={setIncludeTimestamps}
             onRenameSpeaker={transcription.renameSpeaker}
             onSwapSpeakers={transcription.swapSpeakers}
+            // 還有沒轉完或失敗的段落時，用「繼續轉錄」「重試」處理，不在這裡單獨重轉
+            onRedoChunk={file && apiKey && !isBusy && !pendingForFile && (transcription.totalChunks ?? 0) > 1 ? transcription.redoChunk : undefined}
+            onCancelRedo={transcription.cancelRedo}
+            redo={transcription.redo}
+            model={model}
             onReplaceAll={transcription.replaceText}
             onUpdateSegment={transcription.updateSegment}
             onDeleteSegment={transcription.deleteSegment}

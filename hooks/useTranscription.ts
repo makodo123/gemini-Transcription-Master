@@ -5,6 +5,8 @@ import { transcribeChunk, getPreferredModel, getActiveModel, requestLog, Request
 import { AppStatus, TranscriptSegment, ProcessingStats, SpeakerHint } from '../types';
 import { alignSpeakers, applyAlignment } from '../utils/speakerAlign';
 import { TextChange, applyTextChanges, replaceAllChanges, revertTextChanges } from '../utils/findReplace';
+import { planReplacement, replaceSegments } from '../utils/replaceChunk';
+import { newTranscriptId } from '../utils/transcriptStore';
 import { SpeakerChange, swapSpeakersInChunk, applySpeakerChanges, revertSpeakerChanges } from '../utils/speakerSwap';
 import { saveProgress, loadProgress, clearProgress, updateProgressTranscripts, claimProgress } from '../utils/progressStorage';
 import { parseGeminiError, parseAudioError, quotaAdvice, ErrorType, AppError } from '../utils/errorHandling';
@@ -18,7 +20,11 @@ export type TranscribeMode = 'start' | 'retryFailed' | 'restart';
 export type UndoEntry =
   | { kind: 'delete'; segment: TranscriptSegment; label: string }
   | { kind: 'speakers'; changes: SpeakerChange[]; label: string }
-  | { kind: 'text'; changes: TextChange[]; label: string };
+  | { kind: 'text'; changes: TextChange[]; label: string }
+  | { kind: 'redo'; removed: TranscriptSegment[]; added: TranscriptSegment[]; label: string };
+
+/** 單獨重轉某一段的進度；失敗時留著說明原因 */
+export interface RedoState { chunk: number; message: string; failed?: boolean }
 
 const MAX_UNDO = 20;
 const preview = (text: string) => (text.length > 12 ? `${text.slice(0, 12)}…` : text);
@@ -96,6 +102,12 @@ const fatalMessage = (error: AppError, resumeLabel: '繼續轉錄' | '開始轉�
   }
 };
 
+const redoErrorMessage = (error: unknown): string => {
+  const appError = error instanceof AppError ? error : parseGeminiError(error);
+  const advice = appError.type === ErrorType.QUOTA_EXCEEDED ? quotaAdvice(appError.message, '重轉這段', allModelsExhausted()) : '';
+  return `重轉失敗，保留原本的內容。${appError.userMessage}。${advice}`;
+};
+
 /**
  * 轉錄流程與它的狀態：讀取音檔、分段並行送出、重試、續傳、停止，以及逐字稿的編輯。
  */
@@ -111,6 +123,10 @@ export const useTranscription = (
   const [totalChunks, setTotalChunks] = useState<number>();
   const [perfReport, setPerfReport] = useState<PerfReport | null>(null);
   const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
+  // 這份逐字稿的編號：每次重新轉錄都是新的一份，續傳、重試則是同一份
+  const [transcriptId, setTranscriptId] = useState<string | null>(null);
+  const [redo, setRedo] = useState<RedoState | null>(null);
+  const redoControllerRef = useRef<AbortController | null>(null);
   // 讓穩定的 callback（useCallback）也能讀到最新的逐字稿
   const transcriptsRef = useRef(transcripts);
   transcriptsRef.current = transcripts;
@@ -140,8 +156,17 @@ export const useTranscription = (
     return () => clearTimeout(timer);
   }, [file, ownsProgress, transcripts]);
 
+  const cancelRedo = () => {
+    redoControllerRef.current?.abort();
+    redoControllerRef.current = null;
+    setRedo(null);
+  };
+  useEffect(() => () => redoControllerRef.current?.abort(), []);
+
   /** 換檔時回到初始狀態 */
   const reset = () => {
+    cancelRedo();
+    setTranscriptId(null);
     setStatus(AppStatus.IDLE);
     setTranscripts([]);
     setTotalChunks(undefined);
@@ -209,7 +234,9 @@ export const useTranscription = (
   }, []);
 
   /** 打開自動保存的逐字稿 */
-  const restore = (segments: TranscriptSegment[], chunks?: number) => {
+  const restore = (id: string, segments: TranscriptSegment[], chunks?: number) => {
+    cancelRedo();
+    setTranscriptId(id);
     setTotalChunks(chunks);
     transcriptHintsRef.current = [];
     edgesRef.current = {};
@@ -227,6 +254,8 @@ export const useTranscription = (
     setUndoStack(stack => stack.slice(0, -1));
     if (entry.kind === 'delete') {
       setTranscripts(prev => [...prev, entry.segment].sort((a, b) => a.startTimeSeconds - b.startTimeSeconds));
+    } else if (entry.kind === 'redo') {
+      setTranscripts(prev => replaceSegments(prev, entry.added, entry.removed));
     } else if (entry.kind === 'text') {
       setTranscripts(prev => revertTextChanges(prev, entry.changes));
     } else {
@@ -267,6 +296,7 @@ export const useTranscription = (
   };
 
   const run = async (mode: TranscribeMode, file: File, release: () => void) => {
+    cancelRedo();
     const controller = new AbortController();
     abortControllerRef.current = controller;
     const { signal } = controller;
@@ -296,6 +326,8 @@ export const useTranscription = (
     if (mode === 'start' && ownsProgress) updateProgressTranscripts(file.name, file.size, transcriptsRef.current);
     // 檢查是否有保存的進度
     const savedProgress = mode === 'start' ? loadProgress(file.name, file.size) : null;
+    let id = (retryChunks ? transcriptId : savedProgress?.transcriptId) ?? newTranscriptId();
+    setTranscriptId(id);
     if (retryChunks) {
       setTranscripts(prev => prev.filter(t => t.failedChunk === undefined));
     } else if (savedProgress) {
@@ -330,7 +362,11 @@ export const useTranscription = (
       setTotalChunks(totalChunks);
       const resuming = !!savedProgress && savedProgress.totalChunks === totalChunks;
       // 段數對不上（同名同大小、內容卻不同的檔案）：舊進度不能用，從頭開始
-      if (savedProgress && !resuming) clearProgress(file.name, file.size);
+      if (savedProgress && !resuming) {
+        clearProgress(file.name, file.size);
+        id = newTranscriptId();
+        setTranscriptId(id);
+      }
       if (resuming) hints = savedProgress!.speakers ?? [];
       transcriptHintsRef.current = hints;
       if (!retryChunks) edgesRef.current = resuming ? { ...savedProgress!.edges } : {};
@@ -417,7 +453,7 @@ export const useTranscription = (
           const sorted = next.sort((a, b) => a.startTimeSeconds - b.startTimeSeconds);
           const updated = removeBoundaryDuplicates(sorted, CHUNK_DURATION, totalChunks);
           if (!progressClosedRef.current) {
-            saveProgress(file.name, file.size, updated, completedList, totalChunks, hints, edges);
+            saveProgress(file.name, file.size, updated, completedList, totalChunks, hints, edges, id);
           }
           return updated;
         });
@@ -572,7 +608,57 @@ export const useTranscription = (
     }
   };
 
+  /**
+   * 只重轉第 chunk 段，可以換模型。成功才換掉原本的內容，失敗或取消都不動；其他段落的修改保留。
+   * 只在整份都轉完之後使用，所以不用管續傳的進度。
+   */
+  const redoChunk = async (chunk: number, model: string) => {
+    if (!file || !apiKey || isBusy || startingRef.current || totalChunks === undefined || (redo && !redo.failed)) return;
+    const controller = new AbortController();
+    redoControllerRef.current = controller;
+    const { signal } = controller;
+    const show = (message: string, failed = false) => { if (!signal.aborted) setRedo({ chunk, message, failed }); };
+    requestLog.length = 0;
+    resetExhaustedModels();
+    show('正在讀取音檔…');
+    try {
+      let percent = -1;
+      const pcm = await decodeAudio(file, {
+        signal,
+        onProgress: fraction => {
+          const next = Math.floor(fraction * 100);
+          if (next !== percent) show(`正在讀取音檔 ${percent = next}%…`);
+        },
+      }).catch(error => { throw signal.aborted || error instanceof AppError ? error : parseAudioError(error); });
+      if (signal.aborted) return;
+      if (getChunkCount(pcm, CHUNK_DURATION) !== totalChunks) return show('重轉失敗，保留原本的內容。這個音檔的長度和逐字稿對不起來，請確認選的是同一個檔案。', true);
+
+      const working = `正在用 ${modelLabel(model)} 重轉這段…`;
+      show(working);
+      const hints = transcriptHintsRef.current;
+      const range = chunkWindow(pcm.length / TRANSCRIBE_SAMPLE_RATE, chunk, CHUNK_DURATION, CHUNK_OVERLAP);
+      const fresh = await transcribeChunk(pcmChunkToWav(pcm, chunk, CHUNK_DURATION, CHUNK_OVERLAP), apiKey, chunk, range.audioStart, {
+        maxRetries: 3, signal, model, speakers: hints, terms, switchOnQuota, ownStart: range.ownStart,
+        onWait: reason => show(reason === 'quota' ? '已達到 Gemini 每分鐘的次數上限，等一下會自動繼續…'
+          : reason === 'busy' ? 'Gemini 目前很忙，等一下會自動重試…' : working),
+      });
+      if (signal.aborted) return;
+
+      const { removed, added } = planReplacement(transcriptsRef.current, fresh.map(withId), chunk, range, totalChunks, hints.map(h => h.name));
+      if (added.length === 0) return show('這次沒有轉出任何文字，保留原本的內容。可以換一個模型再試。', true);
+      setTranscripts(prev => replaceSegments(prev, removed, added));
+      const used = requestLog.filter(r => r.ok).at(-1)?.model ?? model;
+      pushUndo({ kind: 'redo', removed, added, label: `已用 ${modelLabel(used)} 重轉 ${formatTime(chunk * CHUNK_DURATION)} 起這段（${removed.length} 句換成 ${added.length} 句）` });
+      setRedo(null);
+    } catch (error) {
+      if (signal.aborted) return;
+      console.error('Failed to redo chunk:', error);
+      show(redoErrorMessage(error), true);
+    }
+  };
+
   return {
+    transcriptId, redo, redoChunk, cancelRedo,
     status, isBusy, stats, transcripts, totalChunks, errorMsg, perfReport, failedCount, speakers,
     lastUndo: undoStack[undoStack.length - 1] ?? null,
     start, stop, reset, restore, updateSegment, renameSpeaker, swapSpeakers, replaceText, deleteSegment, undo,

@@ -172,7 +172,7 @@ test.describe('iPhone', () => {
     await download(page, '下載 SRT 字幕');
     dialogs.answer = false;
     await page.getByRole('button', { name: '重新轉錄' }).click();
-    await expect.poll(() => dialogs.last()).toContain('逐字稿還沒下載');
+    await expect.poll(() => dialogs.last()).toContain('重新轉錄會再用一次 API 額度');
 
     await page.evaluate(() => { (window as unknown as { cancelShare: boolean }).cancelShare = false; });
     await download(page, '下載 SRT 字幕');

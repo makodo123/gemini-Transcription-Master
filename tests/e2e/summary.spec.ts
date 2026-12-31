@@ -98,7 +98,7 @@ test('轉錄中不顯示；沒轉完就產生會先提醒缺少哪些段落', as
   expect(gemini.summaryPrompts).toHaveLength(0);
 });
 
-test('重新轉錄或換檔會清掉摘要，還沒下載就先確認', async ({ page, openApp, gemini, dialogs }) => {
+test('重新轉錄前先確認；換檔後摘要跟著逐字稿一起保存', async ({ page, openApp, gemini, dialogs }) => {
   gemini.summary = SUMMARY;
   await openApp();
   await transcribe(page);
@@ -110,13 +110,14 @@ test('重新轉錄或換檔會清掉摘要，還沒下載就先確認', async ({
 
   dialogs.answer = false;
   await restartButton(page).click();
-  await expect.poll(() => dialogs.last()).toContain('會清除目前的逐字稿和摘要');
-  expect(dialogs.last()).toContain('摘要還沒下載');
+  await expect.poll(() => dialogs.last()).toContain('會留在「保存的逐字稿」');
   await expect(page.getByText(SUMMARY.overview)).toBeVisible();
 
   dialogs.answer = true;
   await page.setInputFiles('input[type=file]', meetingWav(900));
   await expect(page.getByRole('region', { name: '摘要' })).toHaveCount(0);
+  await page.getByRole('button', { name: '打開「meeting-660s.wav」' }).click();
+  await expect(page.getByText(SUMMARY.overview)).toBeVisible();
 });
 
 for (const width of [320, 1280]) {
