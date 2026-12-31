@@ -2,8 +2,8 @@ name: Tests
 
 on:
   push:
-    # gh-pages 只放建置後的網站，沒有原始碼可測
-    branches-ignore: [gh-pages]
+    # gh-pages 只放建置後的網站，沒有原始碼可測；Dependabot 的分支由 pull_request 測，不用測兩次
+    branches-ignore: [gh-pages, 'dependabot/**']
     # 只改說明文件時不用測；同時改到程式就照常執行
     paths-ignore: ['**.md']
   pull_request:
@@ -12,6 +12,11 @@ on:
 # 只需要讀取原始碼；第三方 Action 固定在特定 commit，避免標籤被改指向惡意版本
 permissions:
   contents: read
+
+# 同一個分支又推了新的 commit：舊的不用再測完。main 每個版本都要有結果，不取消
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   unit:
@@ -30,8 +35,13 @@ jobs:
       - run: npm test
 
   e2e:
-    name: End-to-end tests
+    name: End-to-end tests (${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
+    # 分到 4 台機器同時跑；一台失敗時其他的照樣跑完，一次看到所有問題
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,12 +51,12 @@ jobs:
           node-version: 26
           cache: npm
       - run: npm ci
-      - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e
+      - run: npx playwright install --with-deps --only-shell chromium
+      - run: npm run test:e2e -- --shard=${{ matrix.shard }}/4
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.shard }}
           path: |
             playwright-report
             test-results
