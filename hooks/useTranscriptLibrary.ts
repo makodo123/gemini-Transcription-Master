@@ -7,6 +7,21 @@ import {
 type Current = Omit<SavedTranscript, 'savedAt' | 'title'>;
 type Change = { saved: TranscriptInfo } | { renamed: string; title?: string } | { removed: string[] } | { reload: true };
 
+/** 別的分頁傳來的：那邊可能是不同版本的網站，格式不對就不理會，否則整個頁面會變成空白 */
+export const isChange = (value: unknown): value is Change => {
+  const c = value as Record<string, unknown> | null;
+  if (!c || typeof c !== 'object') return false;
+  const optionalText = (v: unknown) => v === undefined || typeof v === 'string';
+  if ('saved' in c) {
+    const s = c.saved as Partial<TranscriptInfo> | null;
+    return !!s && typeof s.id === 'string' && typeof s.fileName === 'string' && typeof s.fileSize === 'number'
+      && optionalText(s.title) && typeof s.savedAt === 'number' && typeof s.count === 'number';
+  }
+  if ('renamed' in c) return typeof c.renamed === 'string' && optionalText(c.title);
+  if ('removed' in c) return Array.isArray(c.removed);
+  return c.reload === true;
+};
+
 const apply = (items: TranscriptInfo[], change: Change): TranscriptInfo[] => {
   if ('saved' in change) {
     const { saved } = change;
@@ -45,7 +60,8 @@ export const useTranscriptLibrary = (current: Current | null) => {
   useEffect(() => {
     if (typeof BroadcastChannel === 'undefined') return;
     const channel = channelRef.current = new BroadcastChannel('gemini-transcripts');
-    channel.onmessage = (e: MessageEvent<Change>) => {
+    channel.onmessage = (e: MessageEvent<unknown>) => {
+      if (!isChange(e.data)) return;
       if ('reload' in e.data) {
         setKeepDays(loadKeepDays());
         refresh();

@@ -1,3 +1,5 @@
+import { isInstalled } from './device';
+
 // 和 public/sw.js 的名稱要一致
 const CACHE = 'gtm-shared';
 const PATH = 'shared-file';
@@ -13,6 +15,11 @@ export const takeSharedFile = async (): Promise<File | null> => {
     const cache = await caches.open(CACHE);
     const response = await cache.match(PATH);
     if (!response) return null;
+    // 系統的分享一定是在安裝好的 App 裡打開；出現在一般分頁，就是別的網站隱藏來源偽造的
+    if (!isInstalled()) {
+      await cache.delete(PATH);
+      return null;
+    }
     const name = decodeURIComponent(response.headers.get('x-file-name') ?? '');
     const type = response.headers.get('content-type') ?? '';
     const file = new File([await response.blob()], name || '分享的錄音', { type: type === 'application/octet-stream' ? '' : type });

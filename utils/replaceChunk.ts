@@ -1,6 +1,6 @@
 import { TranscriptSegment } from '../types';
 import { ChunkWindow } from './audioUtils';
-import { ChunkEdges, coverage } from './chunkBoundary';
+import { ChunkEdges, coverage, limitCompared, limitComparedEnd } from './chunkBoundary';
 import { alignSpeakers } from './speakerAlign';
 import { chunkIndexOf } from './speakerSwap';
 
@@ -12,8 +12,10 @@ const EDGE_SECONDS = 20;
 const NEIGHBOUR_SECONDS = 40;
 // 新句子的時間落在這段外面一點點：可能只是時間標偏了，相鄰段落沒有這句就留下
 const SLACK_SECONDS = 5;
-// 比對講者時最多看幾句：模型偶爾會重複輸出上千句一樣的話
-const MAX_COMPARED = 300;
+// 比對講者時最多看幾句、幾個字：模型偶爾會重複輸出上千句一樣的話，全部比對會讓畫面卡住
+const MAX_COMPARED = 300, MAX_COMPARED_CHARS = 10_000;
+// 比這個長的一句不會只是切點上重複的那一句
+const MAX_REPEATED_CHARS = 1000;
 
 const textOf = (s: TranscriptSegment) => s.text.replace(/[\s\p{P}\p{S}]/gu, '');
 
@@ -25,8 +27,8 @@ const nameSpeakers = (transcripts: TranscriptSegment[], fresh: TranscriptSegment
   const spoken = transcripts.filter(s => s.failedChunk === undefined);
   const names = [...new Set(spoken.map(s => s.speaker))];
   const reference = spoken.filter(s => s.startTimeSeconds >= range.audioStart - SLACK_SECONDS && s.startTimeSeconds <= range.audioEnd + SLACK_SECONDS);
-  const before: ChunkEdges = { head: [], tail: reference.slice(0, MAX_COMPARED), shown: [], speakers: names };
-  const after: ChunkEdges = { head: fresh.slice(0, MAX_COMPARED), tail: [], shown: [], speakers: [...new Set(fresh.map(s => s.speaker))] };
+  const before: ChunkEdges = { head: [], tail: limitCompared(reference, MAX_COMPARED, MAX_COMPARED_CHARS), shown: [], speakers: names };
+  const after: ChunkEdges = { head: limitCompared(fresh, MAX_COMPARED, MAX_COMPARED_CHARS), tail: [], shown: [], speakers: [...new Set(fresh.map(s => s.speaker))] };
   const map = alignSpeakers({ 0: before, 1: after }).get(1)!;
   return fresh.map(s => {
     const speaker = trusted.includes(s.speaker) && names.includes(s.speaker) ? s.speaker : map.get(s.speaker) ?? s.speaker;
@@ -44,8 +46,16 @@ export const planReplacement = (
   const { ownStart, audioEnd } = range;
   const ownEnd = Math.min(range.ownEnd, audioEnd);
   const others = transcripts.filter(s => !inChunk(s) && s.failedChunk === undefined);
-  const before = others.filter(s => s.startTimeSeconds < ownStart && s.startTimeSeconds >= ownStart - NEIGHBOUR_SECONDS);
-  const after = others.filter(s => s.startTimeSeconds >= ownEnd && s.startTimeSeconds < ownEnd + NEIGHBOUR_SECONDS);
+  const before = limitComparedEnd(others.filter(s => s.startTimeSeconds < ownStart && s.startTimeSeconds >= ownStart - NEIGHBOUR_SECONDS));
+  const after = limitCompared(others.filter(s => s.startTimeSeconds >= ownEnd && s.startTimeSeconds < ownEnd + NEIGHBOUR_SECONDS));
+  // 一樣的話重複很多次時，只比對一次
+  const known = new Map<string, boolean>();
+  const isRepeated = (s: TranscriptSegment, neighbours: TranscriptSegment[]) => {
+    const key = `${neighbours === before}:${s.text}`;
+    const result = known.get(key) ?? coverage(s, neighbours) >= 0.7;
+    known.set(key, result);
+    return result;
+  };
 
   const added = nameSpeakers(transcripts, fresh, range, trusted)
     // 時間超過送出的音訊長度：模型標錯了，放在這段結尾
@@ -56,9 +66,10 @@ export const planReplacement = (
       const inside = at >= ownStart && at < range.ownEnd;
       if (!inside && outside > SLACK_SECONDS) return false;
       // 太短的句子（「好」、「對」）分不出是不是同一句，只看時間
-      if (textOf(s).length < 4) return inside;
-      const neighbours = at < ownStart + EDGE_SECONDS ? before : at >= ownEnd - EDGE_SECONDS ? after : [];
-      return coverage(s, neighbours) < 0.7;
+      const { length } = textOf(s);
+      if (length < 4 || length > MAX_REPEATED_CHARS) return inside;
+      if (at < ownStart + EDGE_SECONDS) return !isRepeated(s, before);
+      return at < ownEnd - EDGE_SECONDS || !isRepeated(s, after);
     })
     .map(s => {
       const at = Math.max(ownStart, range.ownEnd === Infinity ? s.startTimeSeconds : Math.min(s.startTimeSeconds, ownEnd - 0.1));

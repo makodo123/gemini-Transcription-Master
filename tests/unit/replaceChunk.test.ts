@@ -58,6 +58,25 @@ describe('單獨重轉一段', () => {
   });
 });
 
+describe('Gemini 重複輸出大量內容時不會卡住', () => {
+  const timed = (old: TranscriptSegment[], fresh: TranscriptSegment[]) => {
+    const started = performance.now();
+    const { added } = redo(old, fresh);
+    return { added, ms: performance.now() - started };
+  };
+  it('上千句一樣的話', () => {
+    const { added, ms } = timed(Array.from({ length: 500 }, () => seg(299, '這是一句重複很多次的話')), Array.from({ length: 2000 }, () => seg(301, '今天下午要去市場買菜')));
+    expect(added).toHaveLength(2000);
+    expect(ms).toBeLessThan(3000); // 修正前約 10 秒
+  });
+  it('一句話有好幾萬字：保留，不拿去比對', () => {
+    const long = (text: string) => text.repeat(4000);
+    const { added, ms } = timed([seg(299, long('甲乙丙丁戊'))], [seg(301, long('乙丙丁甲戊')), seg(302, long('戊丙丁甲乙')), seg(400, '正常的一句話')]);
+    expect(added).toHaveLength(3);
+    expect(ms).toBeLessThan(3000); // 修正前約 48 秒
+  });
+});
+
 describe('重轉後的講者', () => {
   const old = [
     seg(310, '請先自我介紹一下您的背景', '面試官'), seg(320, '我之前在餐廳負責菜單的設計', '王小明'),

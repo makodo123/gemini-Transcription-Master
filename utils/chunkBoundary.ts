@@ -60,6 +60,17 @@ const HEAD_SECONDS = 25;
 const TAIL_SECONDS = 40;
 // 切點附近正常只有一二十句。模型偶爾會重複輸出上千句一樣的話，全部拿來兩兩比對會讓畫面卡住
 const MAX_EDGE_SEGMENTS = 80;
+// 也可能是一句話重複成好幾萬字。正常的 40 秒只有兩三百字
+const MAX_EDGE_CHARS = 6000;
+
+/** 從頭取幾句來比對，句數和總字數都有上限；沒取到的句子只是不比對，不會不見 */
+export const limitCompared = (segments: TranscriptSegment[], maxSegments = MAX_EDGE_SEGMENTS, maxChars = MAX_EDGE_CHARS): TranscriptSegment[] => {
+  let chars = 0;
+  const end = segments.findIndex((s, i) => i >= maxSegments || (chars += s.text.length) > maxChars);
+  return end === -1 ? segments : segments.slice(0, end);
+};
+/** 同上，但從最後面往前取 */
+export const limitComparedEnd = (segments: TranscriptSegment[]): TranscriptSegment[] => limitCompared([...segments].reverse()).reverse();
 
 export const chunkEdges = (segments: TranscriptSegment[], owned: TranscriptSegment[], ownStart: number, ownEnd: number): ChunkEdges => {
   const headEnd = segments.findIndex(s => s.startTimeSeconds >= ownStart + HEAD_SECONDS);
@@ -67,8 +78,8 @@ export const chunkEdges = (segments: TranscriptSegment[], owned: TranscriptSegme
   const rest = segments.slice(allHead.length);
   const tailStart = rest.findIndex(s => s.startTimeSeconds >= ownEnd - TAIL_SECONDS);
   // 只留最靠近切點的
-  const head = allHead.slice(0, MAX_EDGE_SEGMENTS);
-  const tail = tailStart === -1 ? [] : rest.slice(tailStart).slice(-MAX_EDGE_SEGMENTS);
+  const head = limitCompared(allHead);
+  const tail = tailStart === -1 ? [] : limitComparedEnd(rest.slice(tailStart));
   const inEdges = new Set([...head, ...tail].map(s => s.id));
   return { head, tail, shown: owned.flatMap(s => s.id && inEdges.has(s.id) ? [s.id] : []), speakers: [...new Set(segments.map(s => s.speaker))] };
 };

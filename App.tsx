@@ -274,7 +274,7 @@ function App() {
         selectFile(shared);
         setSharedFile(shared);
       }
-      else setFileError('沒有收到分享的檔案，可能是手機空間不足。請直接在這裡選擇檔案。');
+      else setFileError('沒有收到分享的檔案。請確認是從安裝好的 App 分享，而且手機空間足夠；也可以直接在這裡選擇檔案。');
     });
   }, []);
 

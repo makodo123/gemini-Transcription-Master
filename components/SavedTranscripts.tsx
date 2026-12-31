@@ -101,7 +101,7 @@ const SavedTranscripts: React.FC<SavedTranscriptsProps> = ({ items, currentId, c
             <button type="button" onClick={() => setShowAll(true)} className="py-1.5 text-indigo-700 hover:underline">顯示全部 {items.length} 份</button>
           )}
           <div className="mt-2 pt-2 border-t border-slate-100 text-xs text-slate-600 space-y-1.5">
-            <p>打開後再選同一個音檔，就能邊聽邊校對。逐字稿只存在這台裝置的瀏覽器，清除瀏覽器資料時會一起消失，重要的請下載保存。</p>
+            <p>打開後再選同一個音檔，就能邊聽邊校對。逐字稿只存在這台裝置的瀏覽器，清除瀏覽器資料時會一起消失，重要的請下載保存。過期的會在打開這個網站時刪除。</p>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
               <label className="flex items-center gap-1.5">
                 保留多久

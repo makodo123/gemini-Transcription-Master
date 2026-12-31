@@ -141,6 +141,14 @@ describe('用文字接合前後兩段', () => {
     expect(join(left, right, shown => shown.map(s => ({ ...s, speaker: '王小明' }))).map(s => s.speaker)).toEqual(['王小明', '講者 1']);
   });
 
+  it('切點附近有好幾萬字的句子：不會卡住，內容都還在', () => {
+    const long = (text: string) => text.repeat(4000);
+    const started = performance.now();
+    const result = texts(join([[290, HIKING], [299, long('甲乙丙丁戊')]], [[301, long('乙丙丁甲戊')], [330, TEAM]]));
+    expect(performance.now() - started).toBeLessThan(3000);
+    for (const text of [HIKING, long('甲乙丙丁戊'), long('乙丙丁甲戊'), TEAM]) expect(result).toContain(text);
+  });
+
   it('使用者已經改過或刪掉切點附近的句子：不動，保留修改', () => {
     const left: Row[] = [[285, '你下班之後喜歡做什麼？'], [290, HIKING]], right: Row[] = [[290, HIKING], [306, TEAM]];
     expect(texts(join(left, right, s => s.map(x => x.id === 'a1' ? { ...x, text: '改過的內容' } : x)))).toEqual(['你下班之後喜歡做什麼？', '改過的內容', TEAM]);

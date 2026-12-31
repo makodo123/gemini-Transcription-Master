@@ -41,6 +41,9 @@ test.describe('安裝與離線', () => {
     await expect(page.getByText(/會分成 3 段/)).toBeVisible();
   });
 
+  /** 模擬在安裝好的 App 裡（系統的分享一定是這樣打開） */
+  const installed = (page: Page) => page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
+
   /** 和手機系統的分享一樣：從網站外面用表單把檔案送進來 */
   const share = async (page: Page, file: { name: string; type: string; bytes: number[] } | null) => {
     await page.route('http://localhost:4173/other-app', route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<form method="post" enctype="multipart/form-data" action="/gemini-Transcription-Master/share-target"><input type="file" name="file"></form>' }));
@@ -59,6 +62,7 @@ test.describe('安裝與離線', () => {
   const leftovers = (page: Page) => page.evaluate(async () => (await (await caches.open('gtm-shared')).keys()).length);
 
   test('從其他 App 分享錄音：自動選好、可以轉錄，瀏覽器裡不留檔案', async ({ page, gemini }) => {
+    await installed(page);
     await ready(page);
     await page.evaluate(() => localStorage.setItem('gemini_api_key', 'test-key-1234'));
     const wav = fs.readFileSync(meetingWav());
@@ -72,13 +76,19 @@ test.describe('安裝與離線', () => {
     expect(gemini.requests).toHaveLength(1);
   });
 
-  test('別的網站偽造的分享不收', async ({ page }) => {
+  for (const { name, port, policy, inApp } of [
+    { name: '別的網站', port: 0, policy: 'origin', inApp: true },
+    { name: '網址開頭和這裡一樣的網站', port: 41730, policy: 'origin', inApp: true },
+    { name: '隱藏來源的網站（在一般分頁）', port: 0, policy: 'no-referrer', inApp: false },
+  ]) test(`偽造的分享不收：${name}`, async ({ page }) => {
+    if (inApp) await installed(page);
     await ready(page);
     const server = http.createServer((_, response) => {
       response.setHeader('content-type', 'text/html; charset=utf-8');
+      response.setHeader('referrer-policy', policy);
       response.end('<form method="post" enctype="multipart/form-data" action="http://localhost:4173/gemini-Transcription-Master/share-target"><input type="file" name="file"></form>');
     });
-    await new Promise<void>(resolve => server.listen(0, resolve));
+    await new Promise<void>(resolve => server.listen(port, resolve));
     try {
       await page.goto(`http://localhost:${(server.address() as AddressInfo).port}/`);
       await page.evaluate(() => {
@@ -96,6 +106,7 @@ test.describe('安裝與離線', () => {
   });
 
   test('分享時沒有檔案，或不是錄音：說明原因；重新整理後不再出現', async ({ page }) => {
+    await installed(page);
     await ready(page);
     await share(page, null);
     await expect(page.getByRole('alert')).toContainText('沒有收到分享的檔案');

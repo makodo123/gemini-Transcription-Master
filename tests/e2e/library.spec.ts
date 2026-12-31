@@ -147,6 +147,21 @@ test.describe('保留多份逐字稿', () => {
   });
 });
 
+test('別的分頁傳來格式不對的訊息時不理會，頁面不會變成空白', async ({ page, openApp }) => {
+  await openApp();
+  await transcribe(page);
+  await expect(toggle(page)).toHaveText('保存的逐字稿（1）');
+  const other = await page.context().newPage();
+  await other.goto('./');
+  await other.evaluate(async () => {
+    const channel = new BroadcastChannel('gemini-transcripts');
+    for (const message of [null, 5, {}, { saved: null }, { saved: { id: 'x' } }, { removed: 5 }, { renamed: 'x', title: {} }]) channel.postMessage(message);
+    await new Promise(resolve => setTimeout(resolve, 300));
+  });
+  await expect(page.locator('textarea')).toHaveCount(3);
+  await expect(toggle(page)).toHaveText('保存的逐字稿（1）');
+});
+
 test.describe('播放控制', () => {
   const audio = (page: Page) => page.getByLabel('原始音檔');
   const at = (page: Page) => audio(page).evaluate(a => (a as HTMLAudioElement).currentTime);
