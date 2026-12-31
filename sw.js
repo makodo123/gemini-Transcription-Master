@@ -42,7 +42,8 @@ const openPage = async event => {
 const receiveShare = async request => {
   try {
     // 系統的分享沒有來源網頁；從別的網站送來的是偽造的，不收
-    if (/^https?:/.test(request.referrer) && !request.referrer.startsWith(self.location.origin)) throw new Error('Cross-site share rejected');
+    // （別的網站可以隱藏來源，所以網頁那邊還會確認是不是在安裝好的 App 裡）
+    if (/^https?:/.test(request.referrer) && new URL(request.referrer).origin !== self.location.origin) throw new Error('Cross-site share rejected');
     const file = (await request.formData()).get('file');
     if (!(file instanceof File)) throw new Error('No file shared');
     await (await caches.open(SHARED)).put(SHARED_FILE, new Response(file, {
