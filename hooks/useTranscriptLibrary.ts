@@ -15,7 +15,8 @@ export const isChange = (value: unknown): value is Change => {
   if ('saved' in c) {
     const s = c.saved as Partial<TranscriptInfo> | null;
     return !!s && typeof s.id === 'string' && typeof s.fileName === 'string' && typeof s.fileSize === 'number'
-      && optionalText(s.title) && typeof s.savedAt === 'number' && typeof s.count === 'number';
+      && optionalText(s.title) && typeof s.savedAt === 'number' && typeof s.count === 'number'
+      && optionalText(s.model) && (s.unfinished === undefined || (typeof s.unfinished?.done === 'number' && typeof s.unfinished.total === 'number'));
   }
   if ('renamed' in c) return typeof c.renamed === 'string' && optionalText(c.title);
   if ('removed' in c) return Array.isArray(c.removed);
@@ -111,7 +112,7 @@ export const useTranscriptLibrary = (current: Current | null) => {
     }
     clearTimeout(pendingRef.current?.timer);
     pendingRef.current = { record: current, timer: window.setTimeout(() => flush(), 1000) };
-  }, [current?.id, current?.fileName, current?.fileSize, current?.transcripts, current?.totalChunks, current?.summary]);
+  }, [current?.id, current?.fileName, current?.fileSize, current?.transcripts, current?.totalChunks, current?.doneChunks, current?.model, current?.summary]);
 
   // 這一秒內就關掉頁面：馬上存，否則剛轉錄完成（進度已清除）的逐字稿會整份消失
   useEffect(() => {

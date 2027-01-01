@@ -17,11 +17,13 @@ interface StatusCardProps {
   hasTranscript: boolean;
   /** 找回的逐字稿原本是哪個音檔 */
   restoredFileName: string | null;
+  /** 還缺哪些段落（例如「2 段還沒轉錄」）；都轉完時是空的 */
+  missing: string;
 }
 
 /** 右側卡片：還沒開始時顯示使用步驟，之後顯示進度、錯誤與完成摘要 */
 const StatusCard: React.FC<StatusCardProps> = ({
-  status, isBusy, stats, failedCount, errorMsg, perfReport, hasApiKey, hasFile, hasTranscript, restoredFileName,
+  status, isBusy, stats, failedCount, errorMsg, perfReport, hasApiKey, hasFile, hasTranscript, restoredFileName, missing,
 }) => (
   <div className="md:col-span-1">
      {/* 找回的逐字稿：告訴使用者怎麼接上音檔，而不是引導重新轉錄 */}
@@ -29,8 +31,11 @@ const StatusCard: React.FC<StatusCardProps> = ({
        <div className="bg-surface rounded-xl shadow-sm border border-slate-200 p-4 text-sm text-slate-700 space-y-2">
          <h3 className="font-medium flex items-center gap-2">
            <FileText className="w-4 h-4 text-indigo-600" />
-           上次保存的逐字稿
+           保存的逐字稿
          </h3>
+         {missing && (
+           <p className="text-amber-800">這份不完整：還有 {missing}。{hasFile ? '按「繼續轉錄」可以補完。' : '選回音檔後按「繼續轉錄」可以補完。'}</p>
+         )}
          {hasFile ? (
            <p>已接上音檔，按時間旁的 ▶ 就能邊聽邊校對。</p>
          ) : (

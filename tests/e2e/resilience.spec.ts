@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Page } from '@playwright/test';
-import { test, expect, meetingWav, transcribe, startButton, continueButton, restartButton, transcriptTexts, progressInStorage, download } from './helpers';
+import { test, expect, meetingWav, transcribe, startButton, continueButton, restartButton, transcriptTexts, progressInStorage, download, blockAutosave, autosaveWarning } from './helpers';
 
 const seg = (chunk: number) => [{ speaker: 'A', timestamp: '00:05', text: `第${chunk}段` }];
 const keyInput = (page: Page) => page.getByLabel('API Key', { exact: true });
@@ -100,17 +100,19 @@ test.describe('模型回傳的內容不完整', () => {
 test('點進時間欄又離開不算修改，不會多問「還沒下載」', async ({ page, openApp, gemini, dialogs }) => {
   gemini.handler = () => [{ speaker: 'A', timestamp: '00:15.5', text: 'x' }];
   gemini.shiftTimestamps = false;
+  await blockAutosave(page);
   await openApp();
   await transcribe(page);
+  await expect(autosaveWarning(page)).toBeVisible();
   const pending = page.waitForEvent('download');
   await download(page, '下載 TXT');
   await pending;
   await page.getByLabel('開始時間').first().click();
   await page.getByLabel('開始時間').first().blur();
-  const asked = dialogs.messages.length;
   await restartButton(page).click();
   await expect(page.getByText(/正在讀取音檔|轉錄中|準備開始/)).toBeVisible();
-  expect(dialogs.messages.length).toBe(asked);
+  expect(dialogs.last()).toContain('會再用');
+  expect(dialogs.last()).not.toContain('還沒下載');
   // 打錯成離譜的時間會還原
   await expect(restartButton(page)).toBeVisible({ timeout: 60_000 });
   const time = page.getByLabel('開始時間').first();

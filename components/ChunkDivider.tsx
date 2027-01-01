@@ -14,6 +14,8 @@ interface ChunkDividerProps {
   onSwap?: (chunk: number, a: string, b: string, toEnd?: boolean) => void;
   /** 這一段沒有任何文字 */
   isEmpty?: boolean;
+  /** 沒有文字是因為還沒轉錄 */
+  isMissing?: boolean;
   /** 只重轉這一段；不能重轉時不給 */
   onRedo?: (chunk: number, model: string) => void;
   onCancelRedo?: () => void;
@@ -31,7 +33,7 @@ interface ChunkDividerProps {
  * 標籤是一段接一段對齊的，某一段認錯時後面也會跟著反，所以也能一次對調到結尾。
  */
 const ChunkDivider: React.FC<ChunkDividerProps> = ({
-  chunk, speakers, canSwapToEnd = false, onSwap, isEmpty = false, onRedo, onCancelRedo, redo = null, redoBusy = false, model = MODEL_CHOICES[0].id,
+  chunk, speakers, canSwapToEnd = false, onSwap, isEmpty = false, isMissing = false, onRedo, onCancelRedo, redo = null, redoBusy = false, model = MODEL_CHOICES[0].id,
 }) => {
   const [choosing, setChoosing] = useState(false);
   // 正在選重轉用的模型；null 是還沒按「重轉這段」
@@ -67,7 +69,7 @@ const ChunkDivider: React.FC<ChunkDividerProps> = ({
   return (
     <div className="flex items-center gap-3 px-2 py-0.5 min-h-8 text-xs text-slate-500 flex-wrap">
       <span className="font-mono">{start} 起</span>
-      {isEmpty && <span>這段沒有文字</span>}
+      {isEmpty && <span className={isMissing ? 'text-amber-800' : ''}>{isMissing ? '這段還沒轉錄' : '這段沒有文字'}</span>}
       <span className="flex-grow h-px bg-slate-100" />
       <span className="ml-auto flex flex-wrap justify-end">
       {onRedo && !choosing && redoModel === null && !running && (

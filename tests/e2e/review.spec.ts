@@ -24,7 +24,7 @@ test('免費方案的隱私提醒：上傳區與 API Key 視窗都有', async ({
   await openApp();
   await expect(page.getByText(/使用免費方案的 API Key 時，Google 可能會用送出的內容改進產品/)).toBeVisible();
   await page.locator('header button').click();
-  await expect(page.getByRole('dialog').getByText(/免費方案的 API Key，Google 可能會用送出的音訊改進產品/)).toBeVisible();
+  await expect(page.getByRole('dialog').getByText(/免費方案的 API Key，Google 可能會用送出的內容改進產品/)).toBeVisible();
 });
 
 test('被別的網頁用 iframe 嵌入時不執行（防止點擊劫持）', async ({ page, openApp }) => {

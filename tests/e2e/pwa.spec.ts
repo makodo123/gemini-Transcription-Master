@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import { AddressInfo } from 'node:net';
 import { Page } from '@playwright/test';
-import { test, expect, meetingWav, startButton, transcribe, download } from './helpers';
+import { test, expect, meetingWav, startButton, transcribe, download, blockAutosave, autosaveWarning } from './helpers';
 
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
 
@@ -177,20 +177,21 @@ test.describe('iPhone', () => {
         },
       });
     });
+    await blockAutosave(page);
     await openApp();
     await expect(page.getByRole('button', { name: '安裝成 App' })).toHaveCount(0);
     await transcribe(page);
+    await expect(autosaveWarning(page)).toBeVisible();
     await download(page, '下載 SRT 字幕');
     dialogs.answer = false;
     await page.getByRole('button', { name: '重新轉錄' }).click();
-    await expect.poll(() => dialogs.last()).toContain('重新轉錄會再用一次 API 額度');
+    await expect.poll(() => dialogs.last()).toContain('逐字稿還沒下載');
 
     await page.evaluate(() => { (window as unknown as { cancelShare: boolean }).cancelShare = false; });
     await download(page, '下載 SRT 字幕');
     await expect.poll(() => page.evaluate(() => (window as unknown as { shared: string[] }).shared[0])).toBe('meeting-660s.srt');
-    const asked = dialogs.messages.length;
     await page.getByRole('button', { name: '重新轉錄' }).click();
-    await expect(page.getByRole('button', { name: '停止轉錄' })).toBeVisible();
-    expect(dialogs.messages.length).toBe(asked);
+    await expect.poll(() => dialogs.last()).toContain('會再用 3 次額度');
+    expect(dialogs.last()).not.toContain('還沒下載');
   });
 });

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { Page } from '@playwright/test';
-import { test, expect, meetingWav, transcribe, startButton, restartButton, transcriptTexts, serverError, download } from './helpers';
+import { test, expect, meetingWav, transcribe, startButton, restartButton, transcriptTexts, serverError, download, blockAutosave, autosaveWarning } from './helpers';
 
 const downloaded = async (page: Page, item: '下載 TXT' | '下載 SRT 字幕') => {
   const pending = page.waitForEvent('download');
@@ -70,7 +70,7 @@ test.describe('還沒下載的逐字稿不會不見', () => {
     const before = gemini.requests.length;
 
     await restartButton(page).click();
-    await expect.poll(() => dialogs.last()).toContain('重新轉錄會再用一次 API 額度');
+    await expect.poll(() => dialogs.last()).toContain('重新轉錄整份錄音會再用 3 次額度（每 5 分鐘 1 次）。\n\n目前這份會留在「保存的逐字稿」');
     expect(await transcriptTexts(page)).toHaveLength(3);
     expect(gemini.requests.length).toBe(before);
 
@@ -82,22 +82,28 @@ test.describe('還沒下載的逐字稿不會不見', () => {
     await expect.poll(() => transcriptTexts(page)).toHaveLength(3);
   });
 
-  test('關閉頁面前提醒', async ({ page, openApp, dialogs }) => {
+  test('沒辦法自動保存時：說明、換檔前先確認、關閉頁面前提醒', async ({ page, openApp, dialogs }) => {
+    await blockAutosave(page);
     await openApp();
     await transcribe(page);
+    await expect(autosaveWarning(page)).toBeVisible();
+    dialogs.answer = false;
+    await page.setInputFiles('input[type=file]', meetingWav(900));
+    await expect.poll(() => dialogs.last()).toContain('換成新的檔案會清除目前的逐字稿');
+    expect(await transcriptTexts(page)).toHaveLength(3);
     await page.close({ runBeforeUnload: true });
     await expect.poll(() => dialogs.messages.some(d => d.type === 'beforeunload')).toBe(true);
   });
 
-  test('下載過就不再問', async ({ page, openApp, gemini, dialogs }) => {
+  test('沒辦法自動保存，但下載過：換檔不再問', async ({ page, openApp, dialogs }) => {
+    await blockAutosave(page);
     await openApp();
     await transcribe(page);
+    await expect(autosaveWarning(page)).toBeVisible();
     await downloaded(page, '下載 TXT');
-    const asked = dialogs.messages.length;
-    await restartButton(page).click();
-    await expect(restartButton(page)).toBeVisible({ timeout: 60_000 });
-    await expect.poll(() => gemini.requests.length).toBe(6);
-    expect(dialogs.messages.length).toBe(asked);
+    await page.setInputFiles('input[type=file]', meetingWav(900));
+    await expect(page.getByText('meeting-900s.wav')).toBeVisible();
+    expect(dialogs.messages).toEqual([]);
   });
 });
 

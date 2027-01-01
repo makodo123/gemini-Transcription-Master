@@ -9,6 +9,8 @@ interface SpeakerHintsEditorProps {
   fromBefore?: boolean;
   /** 已有逐字稿：改了名單只影響下一次轉錄 */
   applyNextTime?: boolean;
+  /** 會接著上次的轉錄：沿用當時的名單 */
+  resuming?: boolean;
   onChange: (hints: SpeakerHint[]) => void;
 }
 
@@ -21,7 +23,7 @@ const EXAMPLES = [
  * 轉錄前填講者（選填）。每 5 分鐘一段是分開辨識的，只給編號時各段可能把兩人對調；
  * 給了名字和角色，Gemini 會依角色判斷是誰。
  */
-const SpeakerHintsEditor: React.FC<SpeakerHintsEditorProps> = ({ hints, disabled, fromBefore = false, applyNextTime = false, onChange }) => {
+const SpeakerHintsEditor: React.FC<SpeakerHintsEditorProps> = ({ hints, disabled, fromBefore = false, applyNextTime = false, resuming = false, onChange }) => {
   const [open, setOpen] = useState(() => hints.some(h => h.name.trim()));
   // 還沒填過時先給兩列空白
   const rows = hints.length > 0 ? hints : [{ name: '', role: '' }, { name: '', role: '' }];
@@ -59,7 +61,12 @@ const SpeakerHintsEditor: React.FC<SpeakerHintsEditorProps> = ({ hints, disabled
           </button>
         </div>
       )}
-      {applyNextTime && (
+      {resuming && (
+        <p className="mb-3 text-xs text-amber-800">
+          這個錄音會接著上次繼續轉錄，沿用當時的講者名單，這裡的修改不會用到。要用新的名單，請按「從頭開始」。
+        </p>
+      )}
+      {applyNextTime && !resuming && (
         <p className="mb-3 text-xs text-slate-600">
           改了名單會在下次轉錄時套用，不會改到目前的逐字稿；要改目前的名字，請用下方逐字稿的「重新命名講者」。
         </p>

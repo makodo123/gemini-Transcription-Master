@@ -17,7 +17,7 @@ import { resetModelSelection, setPreferredModel, validateApiKey } from './servic
 import { clearProgress, listProgress, ProgressSummary, PROGRESS_KEY_PREFIX } from './utils/progressStorage';
 import { findRunning } from './utils/runLock';
 import { loadSpeedHistory } from './utils/speedHistory';
-import { toPlainText, baseFileName, downloadText } from './utils/transcriptExport';
+import { toPlainText, baseFileName, downloadText, titleFileName } from './utils/transcriptExport';
 import { TranscriptInfo } from './utils/transcriptStore';
 import { openedByShare, takeSharedFile } from './utils/sharedFile';
 import { toSummaryText } from './utils/summaryText';
@@ -36,6 +36,10 @@ function App() {
   // 選檔後讀到的音檔長度（秒）；讀不到時為 null
   const [fileDuration, setFileDuration] = useState<number | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
+  // 一次拖進好幾個檔案：說明只用了哪一個
+  const [fileNotice, setFileNotice] = useState<string | null>(null);
+  // 打開保存的逐字稿後選了名稱或大小不同的檔案：先問是不是同一個錄音
+  const [mismatched, setMismatched] = useState<File | null>(null);
   const [includeTimestamps, setIncludeTimestamps] = useState(true);
   // 最後一次下載時的逐字稿；和目前的不同，代表有還沒下載的內容（新結果或修改）
   const [exportedTranscripts, setExportedTranscripts] = useState<TranscriptSegment[] | null>(null);
@@ -114,12 +118,13 @@ function App() {
   const owner = currentFile ?? restoredFrom;
   const library = useTranscriptLibrary(owner && transcription.transcriptId ? {
     ...owner, id: transcription.transcriptId, transcripts, totalChunks: transcription.totalChunks, summary: summary ?? undefined,
+    doneChunks: transcription.doneChunks, model: transcription.usedModel, hints: transcription.hints,
   } : null);
   // 還沒轉完的不列出來，交給續傳的提醒處理（舊版的進度沒有編號，用檔案認）
   const savedItems = library.items.filter(i => !pending.some(p => (p.transcriptId ? p.transcriptId === i.id : sameFile(p, i))));
   // 使用者取過名稱就用它當下載的檔名
   const savedTitle = library.items.find(i => i.id === transcription.transcriptId)?.title;
-  const exportName = savedTitle?.replace(/[\\/:*?"<>|]/g, '_') ?? baseFileName(owner?.fileName);
+  const exportName = savedTitle ? titleFileName(savedTitle) : baseFileName(owner?.fileName);
   const pendingForFile = pending.find(p => sameFile(p, currentFile)) ?? null;
   const pendingOthers = idlePending.filter(p => !sameFile(p, currentFile));
 
@@ -179,16 +184,17 @@ function App() {
     refreshPending();
   };
 
-  // 轉錄中、或有還沒下載的逐字稿時，關閉或重新整理頁面前先提醒
+  // 關閉或重新整理頁面會中斷正在做的事、或弄丟沒存好的內容時才提醒；自動保存成功的隨時找得回來
+  const wouldLose = isBusy || isRedoing || summaryState.isLoading || (library.saveFailed && hasUnsaved);
   useEffect(() => {
-    if (!isBusy && !isRedoing && !hasUnsaved) return;
+    if (!wouldLose) return;
     const warn = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = '';
     };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [isBusy, isRedoing, hasUnsaved]);
+  }, [wouldLose]);
 
   /** 換掉目前的逐字稿之前，沒有自動保存成功的先確認；存好的隨時可以從「保存的逐字稿」打開 */
   const openSaved = async (id: string) => {
@@ -198,13 +204,17 @@ function App() {
       window.alert('這份逐字稿已經刪除，打不開了。');
       return;
     }
-    transcription.restore(saved.id, saved.transcripts, saved.totalChunks);
+    transcription.restore(saved);
     replaceSummary(saved.summary);
     setRestoredFrom({ fileName: saved.fileName, fileSize: saved.fileSize });
+    setExportedTranscripts(null);
+    setMismatched(null);
+    setFileError(null);
+    // 同一個錄音的另一份逐字稿：音檔留著，不用重選
+    if (sameFile(currentFile, saved)) return;
     setFile(null);
     selectedFileRef.current = null;
     setFileDuration(null);
-    setExportedTranscripts(null);
   };
 
   const deleteSaved = (targets: TranscriptInfo[]) => {
@@ -229,7 +239,20 @@ function App() {
     !hasUnsaved ||
     window.confirm(`${action}會清除目前的逐字稿${summary ? '和摘要' : ''}${extra}。\n\n${unsaved}還沒下載，您做的修改也會一起消失。確定要繼續嗎？`);
 
-  const selectFile = (selected: File) => {
+  /** 把音檔接上目前打開的逐字稿 */
+  const attachFile = (selected: File) => {
+    setMismatched(null);
+    setFile(selected);
+    setFileDuration(null);
+    selectedFileRef.current = selected;
+    getAudioDuration(selected).then(duration => {
+      if (selectedFileRef.current === selected) setFileDuration(duration);
+    });
+  };
+
+  const selectFile = (selected: File, count = 1, asNew = false) => {
+    setFileNotice(null);
+    setMismatched(null);
     // 不是音訊或影片就不換檔，目前的檔案與逐字稿維持原樣
     if (!isMediaFile(selected)) {
       setFileError(`「${selected.name}」不是音訊或影片檔，請選擇 MP3、M4A、WAV 或 MP4 等格式。`);
@@ -240,15 +263,16 @@ function App() {
       return;
     }
     setFileError(null);
+    if (count > 1) setFileNotice(`一次只能轉錄一個檔案，已選用「${selected.name}」。其他檔案請等這個完成後再選。`);
     // 找回的逐字稿選回同一個音檔：保留逐字稿，只是加上播放器
     // restoredFrom 留著：畫面仍要說明這是找回的逐字稿，下載也沿用原檔名
     if (restoredFrom && restoredFrom.fileName === selected.name && restoredFrom.fileSize === selected.size) {
-      setFile(selected);
-      setFileDuration(null);
-      selectedFileRef.current = selected;
-      getAudioDuration(selected).then(duration => {
-        if (selectedFileRef.current === selected) setFileDuration(duration);
-      });
+      attachFile(selected);
+      return;
+    }
+    // 音檔可能只是改過名字；直接當成新錄音的話，逐字稿會突然從畫面上消失
+    if (restoredFrom && !file && transcripts.length > 0 && !asNew) {
+      setMismatched(selected);
       return;
     }
     if (library.saveFailed && !confirmDiscard('換成新的檔案')) return;
@@ -294,16 +318,23 @@ function App() {
 
   // 開始按鈕：有這個檔案的未完成進度是「繼續轉錄」；已有逐字稿但沒有進度可接（轉錄完成、找回的、
   // 或別的分頁已經接手轉完）是「重新轉錄」，會先確認才清掉
-  const startLabel = status === AppStatus.COMPLETED || (transcripts.length > 0 && (status === AppStatus.IDLE || !pendingForFile))
+  // 打開的逐字稿還沒轉完（當時的進度已過期）：選回音檔後可以接著轉
+  const { doneChunks } = transcription;
+  const resumable = status === AppStatus.IDLE && transcripts.length > 0 && !!file && !!doneChunks && !!transcription.totalChunks
+    && doneChunks.length < transcription.totalChunks;
+  const startLabel = resumable ? '繼續轉錄' : status === AppStatus.COMPLETED || (transcripts.length > 0 && (status === AppStatus.IDLE || !pendingForFile))
     ? '重新轉錄'
     : pendingForFile ? '繼續轉錄' : '開始轉錄';
+
+  const allChunks = fileEstimate?.chunks ?? transcription.totalChunks;
+  const quotaCost = (chunks?: number) => (chunks ? `會再用 ${chunks} 次額度（每 5 分鐘 1 次）` : '會再用額度（每 5 分鐘 1 次）');
 
   const handleStart = () => {
     setHintsFromBefore(false);
     if (startLabel !== '重新轉錄') {
       transcription.start('start');
-    } else if (library.saveFailed ? confirmDiscard('重新轉錄', '，並重新使用 API 額度') : !hasUnsaved || window.confirm(
-      '重新轉錄會再用一次 API 額度。\n\n目前這份會留在「保存的逐字稿」，不會被蓋掉。確定要繼續嗎？'
+    } else if (library.saveFailed && hasUnsaved ? confirmDiscard('重新轉錄', `，並${quotaCost(allChunks)}`) : window.confirm(
+      `重新轉錄整份錄音${quotaCost(allChunks)}。${transcripts.length > 0 && !library.saveFailed ? '\n\n目前這份會留在「保存的逐字稿」，不會被蓋掉。' : ''}確定要繼續嗎？`
     )) {
       setRestoredFrom(null);
       replaceSummary();
@@ -313,11 +344,15 @@ function App() {
 
   /** 不要續傳，捨棄進度從頭轉錄 */
   const handleStartOver = () => {
-    if (!pendingForFile || !window.confirm(
-      `確定要從頭開始嗎？已完成的 ${pendingForFile.processedChunks} / ${pendingForFile.totalChunks} 段會刪除，重新轉錄會再用一次 API 額度。`
+    const unfinished = resumable
+      ? { processedChunks: doneChunks!.length, totalChunks: transcription.totalChunks!, transcriptId: transcription.transcriptId }
+      : pendingForFile;
+    if (!unfinished || !window.confirm(
+      `確定要從頭開始嗎？已完成的 ${unfinished.processedChunks} / ${unfinished.totalChunks} 段會刪除，整份重新轉錄${quotaCost(unfinished.totalChunks)}。`
     )) return;
     setHintsFromBefore(false);
-    if (pendingForFile.transcriptId) library.remove([pendingForFile.transcriptId]);
+    setRestoredFrom(null);
+    if (unfinished.transcriptId) library.remove([unfinished.transcriptId]);
     replaceSummary();
     transcription.start('restart');
   };
@@ -325,7 +360,7 @@ function App() {
   // 還沒轉錄的段數（轉錄中、停止或暫停時）；失敗的段落另外計算
   const { totalChunks, processedChunks } = transcription.stats;
   const unfinishedCount = status === AppStatus.PROCESSING ? totalChunks - processedChunks
-    : status !== AppStatus.IDLE && pendingForFile ? pendingForFile.totalChunks - pendingForFile.processedChunks - failedCount
+    : doneChunks && transcription.totalChunks ? Math.max(0, transcription.totalChunks - doneChunks.length - failedCount)
     : 0;
   const missing = [
     unfinishedCount > 0 && `${unfinishedCount} 段還沒轉錄`,
@@ -440,6 +475,12 @@ function App() {
             pendingForFile={pendingForFile}
             pendingOthers={pendingOthers}
             fileError={fileError}
+            fileNotice={fileNotice}
+            mismatched={mismatched && { name: mismatched.name, originalName: restoredFrom?.fileName ?? '', sameSize: mismatched.size === restoredFrom?.fileSize }}
+            onAttachMismatched={() => attachFile(mismatched!)}
+            onUseAsNew={() => selectFile(mismatched!, 1, true)}
+            savedForFile={file && status === AppStatus.IDLE && transcripts.length === 0 && !pendingForFile ? savedItems.find(i => sameFile(i, currentFile)) ?? null : null}
+            onOpenSaved={openSaved}
             speakerHints={speakerHints}
             onSpeakerHintsChange={changeSpeakerHints}
             speakerHintsFromBefore={hintsFromBefore}
@@ -468,6 +509,7 @@ function App() {
             hasFile={!!file}
             hasTranscript={transcripts.length > 0}
             restoredFileName={restoredFrom?.fileName ?? null}
+            missing={missing}
           />
         </div>
 
@@ -492,6 +534,7 @@ function App() {
             transcripts={transcripts}
             totalChunks={transcription.totalChunks}
             jumpTo={jumpTo}
+            doneChunks={isBusy || pendingForFile ? undefined : doneChunks}
             audioUrl={audioUrl}
             isBusy={isBusy}
             speakers={transcription.speakers}

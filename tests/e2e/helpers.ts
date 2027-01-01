@@ -246,6 +246,17 @@ export const transcribe = async (page: Page, file = meetingWav()) => {
 export const transcriptTexts = (page: Page) => page.locator('textarea').evaluateAll(ts => ts.map(t => (t as HTMLTextAreaElement).value));
 export const timeInputs = (page: Page) => page.getByLabel('開始時間');
 export const timeValues = (page: Page) => timeInputs(page).evaluateAll(is => is.map(i => (i as HTMLInputElement).value));
+/** 瀏覽器存不了逐字稿（空間滿了、不允許保存）；要在打開頁面前呼叫 */
+export const blockAutosave = (page: Page) => page.addInitScript(() => {
+  IDBFactory.prototype.open = () => { throw new Error('blocked'); };
+  const setItem = Storage.prototype.setItem;
+  Storage.prototype.setItem = function (key: string, value: string) {
+    if (key.startsWith('transcription_last')) throw new DOMException('full', 'QuotaExceededError');
+    setItem.call(this, key, value);
+  };
+});
+export const autosaveWarning = (page: Page) => page.getByText('這份逐字稿沒有自動保存，請記得下載');
+
 /** 保存的進度（每個檔案一份）；沒指定檔名時取第一份 */
 export const progressInStorage = (page: Page, fileName = '') =>
   page.evaluate(name => {

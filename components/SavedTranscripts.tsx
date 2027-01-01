@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ChevronDown, FolderOpen, Pencil, Trash2 } from 'lucide-react';
 import { KEEP_DAYS_CHOICES, TranscriptInfo } from '../utils/transcriptStore';
 import { isImeKey } from '../utils/ime';
+import { modelLabel } from '../services/geminiService';
 
 // 太多時先列最近的，其他的按了才顯示
 const SHOWN = 3;
@@ -19,7 +20,7 @@ interface SavedTranscriptsProps {
   onKeepDaysChange: (days: number) => void;
 }
 
-const dateOf = (time: number) =>
+export const dateOf = (time: number) =>
   new Date(time).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 const Row: React.FC<{ item: TranscriptInfo; isCurrent: boolean } & Pick<SavedTranscriptsProps, 'onOpen' | 'onRename' | 'onDelete'>> = ({ item, isCurrent, onOpen, onRename, onDelete }) => {
@@ -54,7 +55,8 @@ const Row: React.FC<{ item: TranscriptInfo; isCurrent: boolean } & Pick<SavedTra
           />
         )}
         <p className="text-xs text-slate-600 break-all">
-          {dateOf(item.savedAt)}・{item.count} 句{item.hasSummary && '・有摘要'}{item.title && `・${item.fileName}`}
+          {item.unfinished && <span className="font-medium text-amber-800">未完成（{item.unfinished.done} / {item.unfinished.total} 段）・</span>}
+          {dateOf(item.savedAt)}・{item.count} 句{item.model && `・${modelLabel(item.model)}`}{item.hasSummary && '・有摘要'}{item.title && `・${item.fileName}`}
         </p>
       </div>
       {isCurrent

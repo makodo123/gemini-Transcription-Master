@@ -1,4 +1,4 @@
-import { Summary, TranscriptSegment } from '../types';
+import { SpeakerHint, Summary, TranscriptSegment } from '../types';
 import { validSegments } from './segmentValidation';
 import { validSummary } from './summaryText';
 
@@ -16,6 +16,12 @@ export interface SavedTranscript {
   title?: string;
   /** 轉錄時分成幾段；舊版保存的沒有 */
   totalChunks?: number;
+  /** 已經轉好的是哪幾段；少於 totalChunks 就是還沒轉完。舊版保存的沒有 */
+  doneChunks?: number[];
+  /** 轉錄用的模型 */
+  model?: string;
+  /** 轉錄前填的講者；接著轉、單獨重轉時沿用，名字才會一致 */
+  hints?: SpeakerHint[];
   /** 這份逐字稿的摘要；沒產生過就沒有 */
   summary?: Summary;
 }
@@ -29,10 +35,17 @@ export interface TranscriptInfo {
   savedAt: number;
   count: number;
   hasSummary: boolean;
+  model?: string;
+  /** 還沒轉完時：轉好幾段、總共幾段 */
+  unfinished?: { done: number; total: number };
 }
 
-export const infoOf = ({ id, fileName, fileSize, title, savedAt, transcripts, summary }: SavedTranscript): TranscriptInfo =>
-  ({ id, fileName, fileSize, title, savedAt, count: transcripts.length, hasSummary: !!summary });
+export const infoOf = ({ id, fileName, fileSize, title, savedAt, transcripts, summary, model, doneChunks, totalChunks }: SavedTranscript): TranscriptInfo => ({
+  id, fileName, fileSize, title, savedAt, model,
+  count: transcripts.filter(t => t.failedChunk === undefined).length,
+  hasSummary: !!summary,
+  unfinished: doneChunks && totalChunks && doneChunks.length < totalChunks ? { done: doneChunks.length, total: totalChunks } : undefined,
+});
 
 export const newTranscriptId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
@@ -70,14 +83,18 @@ const parse = (value: unknown): SavedTranscript | null => {
   const transcripts = validSegments(saved?.transcripts);
   if (!saved || !transcripts || transcripts.length === 0 || typeof saved.fileName !== 'string'
     || typeof saved.fileSize !== 'number' || typeof saved.savedAt !== 'number') return null;
-  const { totalChunks } = saved;
+  const totalChunks = Number.isInteger(saved.totalChunks) && saved.totalChunks! > 0 ? saved.totalChunks! : undefined;
   return {
     ...saved,
     // 舊版只存一份，沒有編號；用保存時間當編號，同一份不會搬成兩份
     id: typeof saved.id === 'string' ? saved.id : `saved-${saved.savedAt}`,
     title: typeof saved.title === 'string' ? saved.title : undefined,
     summary: validSummary(saved.summary),
-    totalChunks: Number.isInteger(totalChunks) && totalChunks! > 0 ? totalChunks : undefined,
+    totalChunks,
+    doneChunks: totalChunks && Array.isArray(saved.doneChunks)
+      ? [...new Set(saved.doneChunks)].filter(i => Number.isInteger(i) && i >= 0 && i < totalChunks) : undefined,
+    model: typeof saved.model === 'string' ? saved.model : undefined,
+    hints: Array.isArray(saved.hints) ? saved.hints.filter(h => typeof h?.name === 'string' && typeof h?.role === 'string') : undefined,
   };
 };
 

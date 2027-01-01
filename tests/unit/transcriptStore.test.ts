@@ -43,6 +43,21 @@ describe('保存多份逐字稿', () => {
     expect((await listTranscripts())[0].title).toBeUndefined();
   });
 
+  it('記得轉好哪幾段、用哪個模型和講者名單；清單標出沒轉完的，失敗的段落不算一句', async () => {
+    const failed = { id: 'f', speaker: '系統', timestamp: '', startTimeSeconds: 300, text: '失敗', failedChunk: 1 };
+    const hints = [{ name: '小林', role: '主持' }];
+    await saveTranscript(record('a', { totalChunks: 3, doneChunks: [0, 2], model: 'gemini-3.6-flash', hints, transcripts: [...segments, failed] }));
+    expect((await listTranscripts())[0]).toMatchObject({ count: 1, model: 'gemini-3.6-flash', unfinished: { done: 2, total: 3 } });
+    expect(await openTranscript('a')).toMatchObject({ doneChunks: [0, 2], hints });
+    await saveTranscript(record('a', { totalChunks: 3, doneChunks: [0, 2, 1] }));
+    expect((await listTranscripts())[0].unfinished).toBeUndefined();
+    // 舊版沒有、或格式不對：當作不知道
+    await saveTranscript(record('a', { totalChunks: 3 }));
+    expect((await listTranscripts())[0].unfinished).toBeUndefined();
+    await saveTranscript(record('a', { totalChunks: 3, doneChunks: [0, 0, 9, 'x'] as never, model: 5 as never, hints: [null, { name: 1 }] as never }));
+    expect(await openTranscript('a')).toMatchObject({ doneChunks: [0], model: undefined, hints: [] });
+  });
+
   it('摘要一起保存；格式壞掉時只丟掉摘要，逐字稿還在', async () => {
     const summary = { overview: '討論菜單', points: [{ text: '加一道湯', time: 5 }], decisions: [], todos: [{ text: '試煮', owner: '小林', due: '星期五' }], questions: [], basis: 'x' };
     await saveTranscript(record('a', { summary }));

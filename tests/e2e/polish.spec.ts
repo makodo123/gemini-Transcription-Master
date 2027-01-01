@@ -17,7 +17,7 @@ test.describe('找回的逐字稿', () => {
   test('說明怎麼接上音檔，按鈕是「重新轉錄」；下載沿用原檔名', async ({ page, openApp }) => {
     await openApp();
     await restoreAfterReload(page);
-    await expect(page.getByText('上次保存的逐字稿')).toBeVisible();
+    await expect(page.getByRole('heading', { name: '保存的逐字稿' })).toBeVisible();
     await expect(page.getByText(/選回同一個音檔（meeting-660s\.wav）/)).toBeVisible();
     await expect(page.getByText('使用步驟')).toHaveCount(0);
     await expect(restartButton(page)).toBeDisabled(); // 還沒有音檔
@@ -38,7 +38,7 @@ test.describe('找回的逐字稿', () => {
     const requests = gemini.requests.length;
     dialogs.answer = false;
     await restartButton(page).click();
-    await expect.poll(() => dialogs.last()).toContain('重新轉錄會再用一次 API 額度');
+    await expect.poll(() => dialogs.last()).toContain('會再用 3 次額度');
     await sleep(500);
     expect((await transcriptTexts(page))[0]).toBe('我改過的內容');
     expect(gemini.requests.length).toBe(requests);

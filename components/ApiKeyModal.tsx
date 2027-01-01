@@ -117,9 +117,9 @@ const ApiKeyModal: React.FC<ApiKeyModalProps> = ({ isOpen, onClose, onSave, onCl
 
         <form onSubmit={handleSubmit} className="p-6">
           <p className="text-slate-600 text-sm mb-4">
-            請輸入您的 Google Gemini API Key。API Key 只會存在這台裝置的瀏覽器裡，只用來呼叫 Google Gemini 轉錄，不會傳到其他地方。
+            請輸入您的 Google Gemini API Key。API Key 只會存在這台裝置的瀏覽器裡，只用來呼叫 Google Gemini 轉錄和產生摘要，不會傳到其他地方。
             <br />
-            <span className="font-medium">提醒：</span>免費方案的 API Key，Google 可能會用送出的音訊改進產品；內容涉及機密請改用付費方案的 API Key。
+            <span className="font-medium">提醒：</span>免費方案的 API Key，Google 可能會用送出的內容改進產品；內容涉及機密請改用付費方案的 API Key。
             <br />
             <a
               href="https://aistudio.google.com/app/apikey"

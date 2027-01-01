@@ -9,12 +9,16 @@ import DownloadMenu from './DownloadMenu';
 import AudioPlayer from './AudioPlayer';
 import { RedoState } from '../hooks/useTranscription';
 import { assignSpeakerColors, SPEAKER_COLORS } from '../utils/speakerColors';
+import { formatTime } from '../utils/audioUtils';
+import { CHUNK_DURATION } from '../constants';
 import { chunkIndexOf, speakersByChunk } from '../utils/speakerSwap';
 
 interface TranscriptPanelProps {
   transcripts: TranscriptSegment[];
   /** 轉錄時分成幾段；不知道時只看時間 */
   totalChunks?: number;
+  /** 已經轉好的段落；不知道、或還在轉錄時不給 */
+  doneChunks?: number[];
   /** 從摘要點了時間：跳到那一句。每次點都是新的物件，連點同一個時間也會跳 */
   jumpTo?: { seconds: number } | null;
   /** 原始音檔的網址，用來播放；沒有檔案（例如找回的逐字稿）時為 null */
@@ -48,7 +52,7 @@ interface TranscriptPanelProps {
 
 /** 逐字稿結果：工具列（改講者、複製、下載）與每一段的編輯欄 */
 const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
-  transcripts, totalChunks, jumpTo, audioUrl, isBusy, speakers, includeTimestamps, copyNotice,
+  transcripts, totalChunks, doneChunks, jumpTo, audioUrl, isBusy, speakers, includeTimestamps, copyNotice,
   onIncludeTimestampsChange, onRenameSpeaker, onSwapSpeakers, onRedoChunk, onCancelRedo, redo, model, onReplaceAll, onUpdateSegment, onDeleteSegment, undoLabel, onUndo, onCopy, onDownloadTxt, onDownloadSrt,
 }) => {
   // 改講者與搜尋取代一次只開一個，畫面才不會太高
@@ -140,6 +144,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
       canSwapToEnd={chunk > 0 && chunk < lastChunk}
       onSwap={onSwapSpeakers}
       isEmpty={isEmpty}
+      isMissing={isEmpty && isMissing(chunk)}
       onRedo={multiChunk || isEmpty ? onRedoChunk : undefined}
       onCancelRedo={onCancelRedo}
       redo={redo?.chunk === chunk ? redo : null}
@@ -148,8 +153,26 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
     />
   );
   // 整段都沒有文字的（可能是漏轉）也要看得到，才能重轉那一段
-  const emptyChunks = (from: number, to: number) =>
-    onRedoChunk ? Array.from({ length: Math.max(0, to - from) }, (_, i) => divider(from + i, true)) : [];
+  const isMissing = (chunk: number) => !!doneChunks && !doneChunks.includes(chunk);
+  const emptyChunks = (from: number, to: number) => {
+    const rows: React.ReactNode[] = [];
+    for (let chunk = from; chunk < to; chunk++) {
+      let end = chunk;
+      while (end < to && isMissing(end)) end++;
+      if (end - chunk > 1) {
+        // 連續好幾段還沒轉錄：合成一行，用「繼續轉錄」一次補完
+        rows.push(
+          <div key={`missing-${chunk}`} className="flex items-center gap-3 px-2 py-0.5 min-h-8 text-xs text-slate-500">
+            <span className="font-mono">{formatTime(chunk * CHUNK_DURATION)} 起</span>
+            <span className="text-amber-800">{end - chunk} 段還沒轉錄</span>
+            <span className="flex-grow h-px bg-slate-100" />
+          </div>,
+        );
+        chunk = end - 1;
+      } else if (onRedoChunk || isMissing(chunk)) rows.push(divider(chunk, true));
+    }
+    return rows;
+  };
 
   return (
     <div className="bg-surface rounded-xl shadow-lg border border-slate-200">

@@ -5,7 +5,9 @@ import SpeakerHintsEditor from './SpeakerHintsEditor';
 import TermsEditor from './TermsEditor';
 import ModelSelect from './ModelSelect';
 import { formatTime, FILE_PICKER_ACCEPT } from '../utils/audioUtils';
-import { CHUNK_DURATION } from '../constants';
+import { CHUNK_DURATION, FREE_DAILY_REQUESTS } from '../constants';
+import { TranscriptInfo } from '../utils/transcriptStore';
+import { dateOf } from './SavedTranscripts';
 import { modelLabel } from '../services/geminiService';
 import { ProgressSummary } from '../utils/progressStorage';
 
@@ -30,6 +32,15 @@ interface UploadCardProps {
   pendingOthers: ProgressSummary[];
   /** 選到無法使用的檔案時的說明 */
   fileError: string | null;
+  /** 一次拖進好幾個檔案時的說明 */
+  fileNotice: string | null;
+  /** 打開保存的逐字稿後，選了和原本不同的檔案 */
+  mismatched: { name: string; originalName: string; sameSize: boolean } | null;
+  onAttachMismatched: () => void;
+  onUseAsNew: () => void;
+  /** 選的檔案之前轉過、保存著的逐字稿 */
+  savedForFile: TranscriptInfo | null;
+  onOpenSaved: (id: string) => void;
   /** 轉錄前填的講者 */
   speakerHints: SpeakerHint[];
   onSpeakerHintsChange: (hints: SpeakerHint[]) => void;
@@ -46,7 +57,8 @@ interface UploadCardProps {
   /** 轉錄前填的專有名詞 */
   terms: string;
   onTermsChange: (terms: string) => void;
-  onSelectFile: (file: File) => void;
+  /** count：一次拖進幾個檔案 */
+  onSelectFile: (file: File, count?: number) => void;
   onDiscardPending: (target: ProgressSummary) => void;
   onStart: () => void;
   /** 有未完成的進度時，不續傳、從頭開始 */
@@ -58,7 +70,7 @@ interface UploadCardProps {
 /** 上傳區：未完成進度提醒、選檔（點擊、拖曳、鍵盤）、音檔資訊與開始／停止按鈕 */
 const UploadCard: React.FC<UploadCardProps> = ({
   file, isShared, canCollapse, fileDuration, fileEstimate, status, isBusy, canStart, startLabel, failedCount,
-  pendingForFile, pendingOthers, fileError, speakerHints, onSpeakerHintsChange, speakerHintsFromBefore, speakerHintsApplyNextTime, model, onModelChange, quotaSwitch, onQuotaSwitchChange, terms, onTermsChange, onSelectFile, onDiscardPending, onStart, onStartOver, onRetryFailed, onStop,
+  pendingForFile, pendingOthers, fileError, fileNotice, mismatched, onAttachMismatched, onUseAsNew, savedForFile, onOpenSaved, speakerHints, onSpeakerHintsChange, speakerHintsFromBefore, speakerHintsApplyNextTime, model, onModelChange, quotaSwitch, onQuotaSwitchChange, terms, onTermsChange, onSelectFile, onDiscardPending, onStart, onStartOver, onRetryFailed, onStop,
 }) => {
   const [isDragging, setIsDragging] = useState(false);
   // 開始、停止、重試按鈕在同一個位置互相取代：連點兩下時，第二下會按到剛換上的按鈕（例如一開始就停止）。
@@ -108,7 +120,7 @@ const UploadCard: React.FC<UploadCardProps> = ({
     // 轉錄中換檔會讓進行中的結果寫到新檔案上
     if (isBusy) return;
     const dropped = e.dataTransfer.files[0];
-    if (dropped) onSelectFile(dropped);
+    if (dropped) onSelectFile(dropped, e.dataTransfer.files.length);
   };
 
   return (
@@ -205,6 +217,14 @@ const UploadCard: React.FC<UploadCardProps> = ({
                {fileDuration !== null && fileEstimate && <>・長度 {formatTime(fileDuration)}・會分成 {fileEstimate.chunks} 段</>}
              </span>
              {fileEstimate && (
+               <span className={`text-xs font-normal mt-1 ${fileEstimate.chunks > FREE_DAILY_REQUESTS ? 'text-amber-800' : 'text-slate-600'}`}>
+                 整份轉錄會用 {fileEstimate.chunks} 次額度
+                 {fileEstimate.chunks > FREE_DAILY_REQUESTS
+                   ? `，超過免費方案每個模型一天約 ${FREE_DAILY_REQUESTS} 次的上限；用完會換模型或暫停，之後可以接著轉`
+                   : `（免費方案每個模型一天約 ${FREE_DAILY_REQUESTS} 次）`}
+               </span>
+             )}
+             {fileEstimate && (
                <span className="text-xs text-slate-600 font-normal mt-1">
                  {fileEstimate.seconds === null
                    ? '第一次用這個模型轉錄完成後，這裡會依您的轉錄速度顯示預估時間'
@@ -228,6 +248,7 @@ const UploadCard: React.FC<UploadCardProps> = ({
          disabled={isBusy}
          fromBefore={speakerHintsFromBefore}
          applyNextTime={speakerHintsApplyNextTime && !isBusy}
+         resuming={startLabel === '繼續轉錄' && !isBusy}
          onChange={onSpeakerHintsChange}
        />
 
@@ -246,6 +267,36 @@ const UploadCard: React.FC<UploadCardProps> = ({
            <Info className="w-4 h-4 mt-0.5 shrink-0" />
            這個檔案是從其他地方分享過來的，請確認是您要轉錄的錄音。
          </p>
+       )}
+
+       {fileNotice && (
+         <p role="status" className="mt-3 text-sm text-slate-700 flex items-start gap-1.5">
+           <Info className="w-4 h-4 mt-0.5 shrink-0" />
+           <span className="min-w-0 break-words">{fileNotice}</span>
+         </p>
+       )}
+
+       {mismatched && (
+         <div role="alert" className="mt-3 p-3 rounded-lg bg-amber-50 border border-amber-200 text-sm text-amber-900">
+           <p className="break-words">
+             「{mismatched.name}」和這份逐字稿原本的音檔「{mismatched.originalName}」{mismatched.sameSize ? '名稱不同，但大小一樣，應該是改過名字的同一個檔案' : '不一樣'}。要怎麼處理？
+           </p>
+           <div className="mt-2 flex flex-wrap gap-2">
+             <button type="button" onClick={onAttachMismatched} className="px-3 py-1.5 rounded-lg bg-surface border border-amber-300 hover:bg-amber-100 font-medium">接上這份逐字稿</button>
+             <button type="button" onClick={onUseAsNew} className="px-3 py-1.5 rounded-lg bg-surface border border-amber-300 hover:bg-amber-100 font-medium">當成新的錄音</button>
+           </div>
+         </div>
+       )}
+
+       {savedForFile && (
+         <div role="status" className="mt-3 p-3 rounded-lg bg-indigo-50 border border-indigo-200 text-sm text-indigo-900 flex flex-wrap items-center gap-x-3 gap-y-2">
+           <p className="flex-grow basis-60">
+             {savedForFile.unfinished
+               ? `這個檔案之前轉到一半（${dateOf(savedForFile.savedAt)}，完成 ${savedForFile.unfinished.done} / ${savedForFile.unfinished.total} 段），打開後可以接著轉，不用從頭開始。`
+               : `這個檔案之前轉過（${dateOf(savedForFile.savedAt)}，${savedForFile.count} 句），可以直接打開，不用再花額度。`}
+           </p>
+           <button type="button" onClick={() => onOpenSaved(savedForFile.id)} className="shrink-0 px-3 py-1.5 rounded-lg bg-surface border border-indigo-200 hover:bg-indigo-100 font-medium">打開之前的逐字稿</button>
+         </div>
        )}
 
        {fileError && (

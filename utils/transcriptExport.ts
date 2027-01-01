@@ -1,5 +1,5 @@
 import { TranscriptSegment } from '../types';
-import { formatTime } from './audioUtils';
+import { formatTime, MEDIA_EXTENSIONS } from './audioUtils';
 import { isInstalled, isIos } from './device';
 
 /** 「講者: 」前綴；講者欄是空的就只輸出內容，不留冒號 */
@@ -17,6 +17,13 @@ export const baseFileName = (fileName: string | undefined): string => {
   const lastDot = fileName.lastIndexOf('.');
   // 「.mp3」這種只有副檔名的檔案，去掉後會變成空的檔名
   return lastDot <= 0 ? fileName : fileName.substring(0, lastDot);
+};
+
+/** 使用者取的名稱當檔名：去掉改名時留下的音檔副檔名，以及檔名不能用的字 */
+export const titleFileName = (title: string): string => {
+  const extension = title.match(/\.([a-z0-9]+)$/i)?.[1].toLowerCase();
+  const name = extension && MEDIA_EXTENSIONS.includes(extension) ? baseFileName(title) : title;
+  return name.replace(/[\\/:*?"<>|]/g, '_').trim() || 'transcript';
 };
 
 /** 讓瀏覽器下載一個 UTF-8 文字檔；回傳有沒有帶走（使用者取消分享時是 false） */
