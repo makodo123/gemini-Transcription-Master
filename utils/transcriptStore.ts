@@ -1,6 +1,8 @@
 import { SpeakerHint, Summary, TranscriptSegment } from '../types';
 import { validSegments } from './segmentValidation';
 import { validSummary } from './summaryText';
+import { ChunkEdges } from './chunkBoundary';
+import { validEdges } from './progressStorage';
 
 /**
  * 自動保存的逐字稿，每次轉錄一份。平常存在 IndexedDB（容量大）；localStorage 只當備份：
@@ -22,6 +24,8 @@ export interface SavedTranscript {
   model?: string;
   /** 轉錄前填的講者；接著轉、單獨重轉時沿用，名字才會一致 */
   hints?: SpeakerHint[];
+  /** 還沒轉完時：各段開頭與結尾的原始結果，接著轉時用來對齊講者、接合前後段 */
+  edges?: Record<number, ChunkEdges>;
   /** 這份逐字稿的摘要；沒產生過就沒有 */
   summary?: Summary;
 }
@@ -90,6 +94,7 @@ const parse = (value: unknown): SavedTranscript | null => {
     id: typeof saved.id === 'string' ? saved.id : `saved-${saved.savedAt}`,
     title: typeof saved.title === 'string' ? saved.title : undefined,
     summary: validSummary(saved.summary),
+    edges: saved.edges && validEdges(saved.edges),
     totalChunks,
     doneChunks: totalChunks && Array.isArray(saved.doneChunks)
       ? [...new Set(saved.doneChunks)].filter(i => Number.isInteger(i) && i >= 0 && i < totalChunks) : undefined,

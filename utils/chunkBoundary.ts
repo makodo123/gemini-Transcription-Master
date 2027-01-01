@@ -14,7 +14,9 @@ const BOUNDARY_WINDOW_SECONDS = 4;
 // 太短的句子（「好」、「對」）重複出現很正常，不當成重複
 const MIN_DUPLICATE_LENGTH = 4;
 
-const normalize = (text: string) => text.replace(/[\s\p{P}\p{S}]/gu, '');
+// 「［聽不清楚］」是 Gemini 加的標記，不是說的話：一句話在切點被截斷時常常以它結尾，要能和完整的那句對上
+const UNCLEAR = /[［[【（(]聽不清楚[］\]】）)]/g;
+const normalize = (text: string) => text.replace(UNCLEAR, '').replace(/[\s\p{P}\p{S}]/gu, '');
 
 const nearBoundary = (seconds: number, chunkDuration: number, totalChunks: number) => {
   const boundary = Math.round(seconds / chunkDuration) * chunkDuration;
@@ -99,7 +101,34 @@ const commonLength = (a: string, b: string): number => {
  * 兩句的數字對不對得上：「第 1 項」和「第 2 項」其他字都一樣，但不是同一句。
  * 國字與阿拉伯數字分開比（同一句可能一邊寫「十八」、另一邊寫「18」）；「一」太常見，不看。
  */
-const sameNumbers = (part: string, whole: string): boolean =>
+const sameNumbers = (part: string, whole: string): boolean => sameWriting(part, whole) || sameValues(part, whole);
+
+const DIGITS = '零一二三四五六七八九';
+const UNITS: Record<string, number> = { 十: 10, 百: 100, 千: 1000 };
+/** 「十八」→ 18、「兩千五百」→ 2500、「二零二六」→ 2026 */
+const chineseNumber = (text: string): number => {
+  const chars = [...text.replace(/兩/g, '二').replace(/〇/g, '零')];
+  if (!chars.some(c => UNITS[c])) return Number(chars.map(c => DIGITS.indexOf(c)).join(''));
+  let total = 0, digit = 0;
+  for (const c of chars) {
+    if (UNITS[c]) {
+      total += (digit || 1) * UNITS[c];
+      digit = 0;
+    } else digit = DIGITS.indexOf(c);
+  }
+  return total + digit;
+};
+/** 換算成數值後，依順序都對得上：同一句可能一邊寫「10 點在二樓」、另一邊寫「十點在二樓」 */
+const sameValues = (part: string, whole: string): boolean => {
+  const values = (text: string) => (text.match(/\d+|[零〇一二兩三四五六七八九十百千]+/g) ?? [])
+    .filter(n => n !== '一').map(n => (/\d/.test(n) ? Number(n) : chineseNumber(n)));
+  const wanted = values(part);
+  let k = 0;
+  for (const n of values(whole)) if (n === wanted[k]) k++;
+  return k === wanted.length;
+};
+
+const sameWriting = (part: string, whole: string): boolean =>
   [/\d+/g, /[二三四五六七八九十百千兩]+/g].every(pattern => {
     const wanted = part.match(pattern) ?? [], found = whole.match(pattern) ?? [];
     if (wanted.length === 0 || found.length === 0) return true;

@@ -1,6 +1,6 @@
 import { Page } from '@playwright/test';
 import fs from 'node:fs';
-import { test, expect, transcribe, meetingWav, restartButton, startButton, continueButton, transcriptTexts, serverError, sleep, download, openSettings, progressInStorage } from './helpers';
+import { test, expect, transcribe, meetingWav, restartButton, startButton, continueButton, transcriptTexts, serverError, sleep, download, openSettings, progressInStorage, expireProgress } from './helpers';
 
 const wav = (name: string) => ({ name, mimeType: 'audio/wav', buffer: fs.readFileSync(meetingWav()) });
 const list = (page: Page) => page.getByRole('region', { name: '保存的逐字稿' });
@@ -8,14 +8,6 @@ const openSaved = async (page: Page) => {
   await page.getByRole('button', { name: /^打開「/ }).first().click();
   await expect(page.locator('textarea').first()).toBeVisible();
 };
-/** 續傳用的進度只留 24 小時 */
-const expireProgress = (page: Page) => page.evaluate(() => {
-  for (const key of Object.keys(localStorage)) {
-    if (!key.startsWith('transcription_progress:')) continue;
-    localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)!), timestamp: Date.now() - 25 * 3600 * 1000 }));
-  }
-});
-
 test.beforeEach(({ dialogs }) => { dialogs.allowLeave = true; });
 
 test.describe('沒轉完、進度又過期的逐字稿', () => {

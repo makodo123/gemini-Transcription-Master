@@ -141,6 +141,24 @@ describe('用文字接合前後兩段', () => {
     expect(join(left, right, shown => shown.map(s => ({ ...s, speaker: '王小明' }))).map(s => s.speaker)).toEqual(['王小明', '講者 1']);
   });
 
+  it('同一句的數字寫法不同（10 點、十點），句子裡還有別的國字數字：只留一句', () => {
+    const arabic = '當天受邀的長輩會在10點到場，我們在二樓沙發區預留座位。', chinese = arabic.replace('10點', '十點');
+    expect(texts(join([[290, HIKING], [301, arabic]], [[302, chinese], [320, TEAM]]))).toEqual([HIKING, chinese, TEAM]);
+    expect(texts(join([[290, HIKING], [301, chinese]], [[302, arabic], [320, TEAM]]))).toEqual([HIKING, arabic, TEAM]);
+    // 數字真的不同就是兩句
+    const eleven = arabic.replace('10點', '11點');
+    expect(texts(join([[290, HIKING], [298, arabic]], [[302, eleven], [320, TEAM]]))).toEqual([HIKING, arabic, eleven, TEAM]);
+  });
+
+  it('前一段的最後一句被截斷、標成［聽不清楚］：只留後一段完整的那句', () => {
+    const whole = '結帳櫃檯準備了充足的紙捲與提袋，避免排隊時更換。';
+    for (const cutOff of ['結帳櫃檯［聽不清楚］', '結帳櫃檯準備了[聽不清楚]']) {
+      expect(texts(join([[290, HIKING], [308, cutOff]], [[290, HIKING], [309, whole]]))).toEqual([HIKING, whole]);
+    }
+    // 真的有一句聽不清楚，另一段也沒聽出來：保留標記
+    expect(texts(join([[200, TEAM], [297, '［聽不清楚］']], [[320, HIKING]]))).toContain('［聽不清楚］');
+  });
+
   it('切點附近有好幾萬字的句子：不會卡住，內容都還在', () => {
     const long = (text: string) => text.repeat(4000);
     const started = performance.now();

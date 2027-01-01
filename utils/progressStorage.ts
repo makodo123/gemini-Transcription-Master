@@ -57,6 +57,12 @@ const remove = (key: string): void => {
   }
 };
 
+/** 舊版沒有；格式不對的那幾段不用，接合時會改成照時間取捨 */
+export const validEdges = (value: unknown): Record<number, ChunkEdges> =>
+  Object.fromEntries(Object.entries((value ?? {}) as Record<number, ChunkEdges>).filter(([, e]) =>
+    validSegments(e?.head) && validSegments(e?.tail) && Array.isArray(e?.shown)
+    && (e.speakers === undefined || (Array.isArray(e.speakers) && e.speakers.every(s => typeof s === 'string')))));
+
 /** 檢查格式與期限；不能用的回傳 null */
 const parse = (value: unknown): SavedProgress | null => {
   const progress = value as SavedProgress | null;
@@ -75,10 +81,7 @@ const parse = (value: unknown): SavedProgress | null => {
     speakers: Array.isArray(progress.speakers)
       ? progress.speakers.filter(h => typeof h?.name === 'string' && typeof h?.role === 'string')
       : [],
-    // 舊版沒有；格式不對的那幾段不用，接合時會改成照時間取捨
-    edges: Object.fromEntries(Object.entries(progress.edges ?? {}).filter(([, e]) =>
-      validSegments(e?.head) && validSegments(e?.tail) && Array.isArray(e?.shown)
-      && (e.speakers === undefined || (Array.isArray(e.speakers) && e.speakers.every(s => typeof s === 'string'))))),
+    edges: validEdges(progress.edges),
   };
 };
 

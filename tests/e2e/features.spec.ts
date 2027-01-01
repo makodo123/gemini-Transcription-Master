@@ -1,5 +1,5 @@
 import { Page } from '@playwright/test';
-import { test, expect, meetingWav, startButton, continueButton, transcribe, transcriptTexts, openSettings } from './helpers';
+import { test, expect, meetingWav, startButton, continueButton, transcribe, transcriptTexts, openSettings, expireProgress } from './helpers';
 
 const speakers = (page: Page) => page.getByLabel('講者', { exact: true }).evaluateAll(is => is.map(i => (i as HTMLInputElement).value));
 const finished = (page: Page) => expect(page.getByText('完成！', { exact: true })).toBeVisible({ timeout: 60_000 });
@@ -129,7 +129,7 @@ test.describe('跨段對齊講者', () => {
   ].map(rows => rows.map(([timestamp, speaker, text]) => ({ timestamp, speaker, text })));
   const EXPECTED = ['講者 1', '講者 2', '講者 2', '講者 1', '講者 2', '講者 1'];
 
-  test('同一個人在各段的標籤一致；中途重新整理、改名後續傳也一樣', async ({ page, openApp, gemini, dialogs }) => {
+  for (const expired of [false, true]) test(`同一個人在各段的標籤一致；中途重新整理後續傳也一樣${expired ? '（隔天從保存的逐字稿接著轉）' : ''}`, async ({ page, openApp, gemini, dialogs }) => {
     gemini.shiftTimestamps = false;
     let ready = false;
     gemini.handler = async chunk => (chunk === 1 && !ready ? 'hang' : meeting[chunk]);
@@ -140,9 +140,14 @@ test.describe('跨段對齊講者', () => {
     await page.getByRole('button', { name: '停止轉錄' }).click();
 
     dialogs.allowLeave = true;
-    await page.waitForTimeout(700); // 等進度寫好
+    await page.waitForTimeout(1300); // 等進度和逐字稿寫好
+    if (expired) await expireProgress(page);
     await page.reload();
     ready = true;
+    if (expired) {
+      await page.getByRole('button', { name: /^打開「/ }).click();
+      await expect(page.locator('textarea').first()).toBeVisible();
+    }
     await page.setInputFiles('input[type=file]', meetingWav());
     await continueButton(page).click();
     await finished(page);

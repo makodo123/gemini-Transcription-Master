@@ -263,3 +263,11 @@ export const progressInStorage = (page: Page, fileName = '') =>
     const key = Object.keys(localStorage).find(k => k.startsWith('transcription_progress:') && k.endsWith(name));
     return key ? JSON.parse(localStorage.getItem(key)!) : null;
   }, fileName);
+
+/** 續傳用的進度只留 24 小時 */
+export const expireProgress = (page: Page) => page.evaluate(() => {
+  for (const key of Object.keys(localStorage)) {
+    if (!key.startsWith('transcription_progress:')) continue;
+    localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)!), timestamp: Date.now() - 25 * 3600 * 1000 }));
+  }
+});

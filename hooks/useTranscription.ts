@@ -249,7 +249,7 @@ export const useTranscription = (
     setDoneChunks(saved.doneChunks);
     setUsedModel(saved.model);
     transcriptHintsRef.current = saved.hints ?? [];
-    edgesRef.current = {};
+    edgesRef.current = saved.edges ?? {};
     setTranscripts(saved.transcripts.map(withId));
     setStatus(AppStatus.IDLE);
     setErrorMsg(null);
@@ -337,7 +337,7 @@ export const useTranscription = (
     if (mode === 'start' && ownsProgress) updateProgressTranscripts(file.name, file.size, transcriptsRef.current);
     // 打開保存的逐字稿、還沒轉完（當時的進度已過期）：用畫面上的內容當進度，接著轉剩下的
     if (mode === 'start' && status === AppStatus.IDLE && transcriptsRef.current.length > 0 && doneChunks && totalChunks) {
-      saveProgress(file.name, file.size, transcriptsRef.current, doneChunks, totalChunks, transcriptHintsRef.current, {}, transcriptId ?? undefined);
+      saveProgress(file.name, file.size, transcriptsRef.current, doneChunks, totalChunks, transcriptHintsRef.current, edgesRef.current, transcriptId ?? undefined);
     }
     // 檢查是否有保存的進度
     const savedProgress = mode === 'start' ? loadProgress(file.name, file.size) : null;
@@ -685,7 +685,9 @@ export const useTranscription = (
   };
 
   return {
-    transcriptId, doneChunks, usedModel, hints: transcriptHintsRef.current, redo, redoChunk, cancelRedo,
+    transcriptId, doneChunks, usedModel, hints: transcriptHintsRef.current, redo,
+    // 轉完就用不到了
+    edges: doneChunks && totalChunks && doneChunks.length < totalChunks ? edgesRef.current : undefined, redoChunk, cancelRedo,
     status, isBusy, stats, transcripts, totalChunks, errorMsg, perfReport, failedCount, speakers,
     lastUndo: undoStack[undoStack.length - 1] ?? null,
     start, stop, reset, restore, updateSegment, renameSpeaker, swapSpeakers, replaceText, deleteSegment, undo,

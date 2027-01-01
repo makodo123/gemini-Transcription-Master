@@ -118,7 +118,7 @@ function App() {
   const owner = currentFile ?? restoredFrom;
   const library = useTranscriptLibrary(owner && transcription.transcriptId ? {
     ...owner, id: transcription.transcriptId, transcripts, totalChunks: transcription.totalChunks, summary: summary ?? undefined,
-    doneChunks: transcription.doneChunks, model: transcription.usedModel, hints: transcription.hints,
+    doneChunks: transcription.doneChunks, model: transcription.usedModel, hints: transcription.hints, edges: transcription.edges,
   } : null);
   // 還沒轉完的不列出來，交給續傳的提醒處理（舊版的進度沒有編號，用檔案認）
   const savedItems = library.items.filter(i => !pending.some(p => (p.transcriptId ? p.transcriptId === i.id : sameFile(p, i))));
