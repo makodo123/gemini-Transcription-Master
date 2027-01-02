@@ -169,6 +169,7 @@ function App() {
   /** 換掉目前的逐字稿之前，沒有自動保存成功的先確認；存好的隨時可以從「保存的逐字稿」打開 */
   const openSaved = async (id: string) => {
     if (library.saveFailed && !confirmDiscard('打開另一份逐字稿')) return;
+    if ((await library.findBusy([id])).length > 0) return;
     const saved = await library.open(id);
     if (!saved) {
       window.alert('這份逐字稿已經刪除，打不開了。');
@@ -187,7 +188,13 @@ function App() {
     setFileDuration(null);
   };
 
-  const deleteSaved = (targets: TranscriptInfo[]) => {
+  const deleteSaved = async (selected: TranscriptInfo[]) => {
+    const busy = await library.findBusy(selected.map(t => t.id));
+    const targets = selected.filter(t => !busy.includes(t.id));
+    if (targets.length === 0) {
+      window.alert('這份逐字稿正在另一個分頁轉錄，請先在那邊停止，再刪除。');
+      return;
+    }
     const what = targets.length > 1 ? `保存的 ${targets.length} 份逐字稿` : `「${targets[0].title ?? targets[0].fileName}」`;
     const onScreen = targets.some(t => t.id === transcription.transcriptId);
     if (!window.confirm(`確定要刪除${what}嗎？${onScreen ? '畫面上的逐字稿也會清掉。' : ''}刪除後無法找回。`)) return;
@@ -417,9 +424,11 @@ function App() {
             瀏覽器的儲存空間不足或不允許保存，這份逐字稿沒有自動保存，請記得下載。
           </p>
         )}
-        {library.isOutdated && (
+        {library.conflict && (
           <p role="alert" className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-sm text-amber-900">
-            這份逐字稿在另一個分頁轉出了更多段落，這裡的修改沒有保存。請從「保存的逐字稿」重新打開，再修改。
+            {library.conflict === 'removed'
+              ? '這份逐字稿已經在另一個分頁刪除，這裡不會再保存。要留著的話，請先下載。'
+              : '這份逐字稿在另一個分頁轉出了更多段落，這裡的修改沒有保存。請從「保存的逐字稿」重新打開，再修改。'}
           </p>
         )}
         {!isBusy && (

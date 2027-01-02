@@ -92,13 +92,16 @@ const validEdges = (value: unknown): Record<number, ChunkEdges> =>
     validSegments(e?.head) && validSegments(e?.tail) && Array.isArray(e?.shown)
     && (e.speakers === undefined || (Array.isArray(e.speakers) && e.speakers.every(s => typeof s === 'string')))));
 
+// 每段 5 分鐘，超過 400 小時一定是壞掉的資料；照著畫每一段會讓頁面卡死
+const MAX_CHUNKS = 5000;
+
 /** 資料可能是舊版、或被其他程式改壞；不能用的回傳 null */
 const parse = (value: unknown): SavedTranscript | null => {
   const saved = value as SavedTranscript | null;
   const transcripts = validSegments(saved?.transcripts);
   if (!saved || !transcripts || typeof saved.fileName !== 'string'
     || typeof saved.fileSize !== 'number' || typeof saved.savedAt !== 'number') return null;
-  const totalChunks = Number.isInteger(saved.totalChunks) && saved.totalChunks! > 0 ? saved.totalChunks! : undefined;
+  const totalChunks = Number.isInteger(saved.totalChunks) && saved.totalChunks! > 0 && saved.totalChunks! <= MAX_CHUNKS ? saved.totalChunks! : undefined;
   const doneChunks = totalChunks && Array.isArray(saved.doneChunks)
     ? [...new Set(saved.doneChunks)].filter(i => Number.isInteger(i) && i >= 0 && i < totalChunks) : undefined;
   // 沒有內容的不留；但還沒轉完、轉好的那幾段剛好沒人說話時，要記得接著從哪裡轉

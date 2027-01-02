@@ -81,6 +81,11 @@ describe('還沒轉完的逐字稿', () => {
     expect((await openTranscript('a'))!.edges).toEqual(edges);
   });
 
+  it('段數大得不合理（資料壞掉）：當作不知道，不會照著畫出每一段而卡死', async () => {
+    await saveTranscript(record('a', { totalChunks: 1e9, doneChunks: [0] }));
+    expect(await openTranscript('a')).toMatchObject({ totalChunks: undefined, doneChunks: undefined });
+  });
+
   it('轉好的段落剛好沒人說話：沒有句子也要留著，才知道從哪裡接著轉', async () => {
     await saveTranscript(record('a', { transcripts: [], totalChunks: 3, doneChunks: [0] }));
     expect((await listTranscripts())[0]).toMatchObject({ count: 0, unfinished: { done: 1, total: 3 } });

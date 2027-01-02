@@ -6,7 +6,7 @@ import {
 } from '../utils/transcriptStore';
 
 type Current = Omit<SavedTranscript, 'savedAt' | 'title' | 'writer'>;
-type Change = { saved: TranscriptInfo } | { renamed: string; title?: string } | { removed: string[] } | { reload: true } | { stopped: true };
+type Change = { saved: TranscriptInfo } | { renamed: string; title?: string } | { removed: string[] } | { reload: true } | { runningChanged: true };
 
 /** 別的分頁傳來的：那邊可能是不同版本的網站，格式不對就不理會，否則整個頁面會變成空白 */
 export const isChange = (value: unknown): value is Change => {
@@ -21,7 +21,7 @@ export const isChange = (value: unknown): value is Change => {
   }
   if ('renamed' in c) return typeof c.renamed === 'string' && optionalText(c.title);
   if ('removed' in c) return Array.isArray(c.removed);
-  return c.reload === true || c.stopped === true;
+  return c.reload === true || c.runningChanged === true;
 };
 
 const apply = (items: TranscriptInfo[], change: Change): TranscriptInfo[] => {
@@ -44,10 +44,10 @@ export const useTranscriptLibrary = (current: Current | null, isBusy: boolean, o
   const [keepDays, setKeepDays] = useState(loadKeepDays);
   // 上一次自動保存沒成功（空間不足、瀏覽器不允許）：離開這份逐字稿前要提醒下載
   const [saveFailed, setSaveFailed] = useState(false);
-  // 別的分頁已經接著轉出更多段落：這裡的舊內容不能存，要重新打開
-  const [isOutdated, setOutdated] = useState(false);
+  // 這裡的內容為什麼不再保存。outdated：別的分頁已經接著轉出更多段落；removed：別的分頁把它刪掉了
+  const [conflict, setConflict] = useState<'outdated' | 'removed' | null>(null);
   const currentId = current?.id;
-  useEffect(() => setOutdated(false), [currentId]);
+  useEffect(() => setConflict(null), [currentId]);
 
   // 讀清單期間發生的保存、改名、刪除：讀到的可能是之前的內容，讀完要再套用一次
   const missedRef = useRef<Change[]>([]);
@@ -95,12 +95,17 @@ export const useTranscriptLibrary = (current: Current | null, isBusy: boolean, o
       if ('reload' in e.data) {
         setKeepDays(loadKeepDays());
         refresh();
-      } else if ('stopped' in e.data) {
+      } else if ('runningChanged' in e.data) {
         // 那邊的鎖可能還在釋放
         setTimeout(() => checkRunning(itemsRef.current), 200);
+      } else if ('saved' in e.data && removedRef.current.has(e.data.saved.id)) {
+        // 這裡剛刪掉，那邊還沒收到通知就又存了一次：再刪一次，刪掉的不能自己回來
+        deleteTranscripts([e.data.saved.id]);
+        channelRef.current?.postMessage({ removed: [e.data.saved.id] } satisfies Change);
       } else {
         applyChange(e.data);
         if ('saved' in e.data) syncRef.current(e.data.saved.id);
+        if ('removed' in e.data) forgetRef.current(e.data.removed);
       }
     };
     return () => {
@@ -113,10 +118,10 @@ export const useTranscriptLibrary = (current: Current | null, isBusy: boolean, o
     channelRef.current?.postMessage(change);
   };
 
-  // 轉錄結束或停止時告訴別的分頁，那邊才知道可以接手
+  // 開始、停止轉錄時告訴別的分頁：轉錄中的不能在那邊刪除，停止後才可以接手
   const wasBusyRef = useRef(isBusy);
   useEffect(() => {
-    if (wasBusyRef.current && !isBusy) channelRef.current?.postMessage({ stopped: true } satisfies Change);
+    if (wasBusyRef.current !== isBusy) channelRef.current?.postMessage({ runningChanged: true } satisfies Change);
     wasBusyRef.current = isBusy;
   }, [isBusy]);
 
@@ -125,6 +130,16 @@ export const useTranscriptLibrary = (current: Current | null, isBusy: boolean, o
   const pendingRef = useRef<{ record: Current; timer: number } | null>(null);
   // 刪掉的不能因為還在寫入又出現在清單上
   const removedRef = useRef(new Set<string>());
+  // 在別的分頁刪掉了：這裡就算還開著、還在轉錄，也不再保存
+  const forgetRef = useRef<(ids: string[]) => void>(() => {});
+  forgetRef.current = ids => {
+    for (const id of ids) removedRef.current.add(id);
+    if (pendingRef.current && ids.includes(pendingRef.current.record.id)) {
+      clearTimeout(pendingRef.current.timer);
+      pendingRef.current = null;
+    }
+    if (currentId && ids.includes(currentId)) setConflict('removed');
+  };
   // 剛打開、還沒改過的：不用再存一次，否則只是打開看看，保存期限就重新計算
   const openedRef = useRef<string | null>(null);
 
@@ -138,7 +153,7 @@ export const useTranscriptLibrary = (current: Current | null, isBusy: boolean, o
     if (urgent) writeBackup(saved);
     saveTranscript(saved).then(result => {
       setSaveFailed(result === 'failed');
-      if (result === 'outdated') setOutdated(true);
+      if (result === 'outdated') setConflict('outdated');
       if (result === 'saved' && !removedRef.current.has(saved.id)) changed({ saved: infoOf(saved) });
     });
   };
@@ -206,13 +221,17 @@ export const useTranscriptLibrary = (current: Current | null, isBusy: boolean, o
     await renameTranscript(id, title);
   };
 
+  /** 這些裡面，哪些此刻正在別的分頁轉錄；畫面上的狀態可能還沒更新，刪除、打開前要再問一次 */
+  const findBusy = async (ids: string[]) => {
+    const busy = await findRunning(items.filter(i => ids.includes(i.id) && i.unfinished && !(isBusy && i.id === currentId)));
+    if (busy.length > 0) checkRunning(items);
+    return busy.map(i => i.id);
+  };
+
   const remove = async (ids: string[]) => {
     if (ids.length === 0) return;
-    for (const id of ids) removedRef.current.add(id);
-    if (pendingRef.current && ids.includes(pendingRef.current.record.id)) {
-      clearTimeout(pendingRef.current.timer);
-      pendingRef.current = null;
-    }
+    forgetRef.current(ids);
+    setConflict(null);
     changed({ removed: ids });
     await deleteTranscripts(ids);
   };
@@ -229,5 +248,5 @@ export const useTranscriptLibrary = (current: Current | null, isBusy: boolean, o
     channelRef.current?.postMessage({ reload: true } satisfies Change);
   };
 
-  return { items, refresh, runningIds, keepDays, saveFailed, isOutdated, loadLatest, open, rename, remove, expiredBy, changeKeepDays };
+  return { items, refresh, runningIds, keepDays, saveFailed, conflict, findBusy, loadLatest, open, rename, remove, expiredBy, changeKeepDays };
 };

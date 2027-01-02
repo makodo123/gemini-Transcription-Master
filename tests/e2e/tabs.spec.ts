@@ -98,3 +98,52 @@ test('瀏覽器不支援鎖的時候照常轉錄', async ({ page, openApp }) => 
   await begin(page, meetingWav());
   await expect(restartButton(page)).toBeVisible({ timeout: 60_000 });
 });
+
+test.describe('在一個分頁刪除，另一個分頁還開著同一份', () => {
+  const removeButton = (page: Page) => page.getByRole('button', { name: /^刪除「/ });
+  const savedCount = (page: Page) => page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>(resolve => {
+      const request = indexedDB.open('gemini-transcripts');
+      request.onsuccess = () => resolve(request.result);
+    });
+    const count = await new Promise<number>(resolve => {
+      const request = db.transaction('transcripts').objectStore('transcripts').count();
+      request.onsuccess = () => resolve(request.result);
+    });
+    db.close();
+    return count + Object.keys(localStorage).filter(key => key.startsWith('transcription_last')).length;
+  });
+
+  test('刪掉的不會因為那邊又打字而回來，那邊會說明', async ({ page, openApp }) => {
+    await openApp({ saved: { fileName: 'a.mp3', fileSize: 1, transcripts: [{ id: 's', speaker: 'A', timestamp: '', startTimeSeconds: 1, text: '內容' }] } });
+    await expect(removeButton(page)).toBeVisible();
+    const { tab } = await openSecondTab(page);
+    await tab.getByRole('button', { name: /^打開「/ }).click();
+    await tab.locator('textarea').first().fill('剛打的字還沒保存');
+    await removeButton(page).click();
+    await expect(tab.getByRole('alert')).toContainText('已經在另一個分頁刪除，這裡不會再保存');
+    await tab.locator('textarea').first().fill('刪除後又打字');
+    await tab.waitForTimeout(1500);
+    expect(await savedCount(page)).toBe(0);
+    await tab.close(); // 關掉頁面時也不能存回去
+    expect(await savedCount(page)).toBe(0);
+    await expect(page.getByRole('button', { name: /^保存的逐字稿（/ })).toHaveCount(0);
+  });
+
+  test('那邊正在轉錄：不能刪除；清單馬上標示', async ({ page, openApp, gemini, dialogs }) => {
+    dialogs.allowLeave = true;
+    gemini.handler = chunk => (chunk === 0 ? seg(chunk) : 'hang');
+    await openApp();
+    await begin(page, meetingWav());
+    await expect(page.locator('textarea')).toHaveCount(1);
+    await page.reload();
+    await expect(removeButton(page)).toBeVisible();
+    const { tab } = await openSecondTab(page);
+    await tab.setInputFiles('input[type=file]', meetingWav());
+    await continueButton(tab).click();
+    await expect(page.getByText('另一個分頁轉錄中')).toBeVisible();
+    await expect(removeButton(page)).toHaveCount(0);
+    await stopButton(tab).click();
+    await expect(removeButton(page)).toBeVisible();
+  });
+});
