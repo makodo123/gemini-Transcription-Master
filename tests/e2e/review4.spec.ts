@@ -1,6 +1,6 @@
 import { Page } from '@playwright/test';
 import fs from 'node:fs';
-import { test, expect, transcribe, meetingWav, restartButton, startButton, continueButton, transcriptTexts, serverError, sleep, download, openSettings, progressInStorage, expireProgress } from './helpers';
+import { test, expect, transcribe, meetingWav, restartButton, startButton, continueButton, transcriptTexts, serverError, sleep, download, openSettings, unfinishedInStorage, moreSettings } from './helpers';
 
 const wav = (name: string) => ({ name, mimeType: 'audio/wav', buffer: fs.readFileSync(meetingWav()) });
 const list = (page: Page) => page.getByRole('region', { name: '保存的逐字稿' });
@@ -10,7 +10,7 @@ const openSaved = async (page: Page) => {
 };
 test.beforeEach(({ dialogs }) => { dialogs.allowLeave = true; });
 
-test.describe('沒轉完、進度又過期的逐字稿', () => {
+test.describe('沒轉完的逐字稿', () => {
   test('清單標示未完成，下載前提醒；選回音檔後接著轉完，保留修改和講者名單', async ({ page, openApp, gemini, dialogs }) => {
     let hang = true;
     gemini.handler = chunk => (chunk === 0 || !hang ? [{ speaker: '王小明', timestamp: '00:05', text: `c${chunk}` }] : 'hang');
@@ -21,13 +21,8 @@ test.describe('沒轉完、進度又過期的逐字稿', () => {
     await startButton(page).click();
     await expect(page.locator('textarea')).toHaveCount(1);
     await page.getByRole('button', { name: '停止轉錄' }).click();
-    await sleep(1300);
-    await expireProgress(page);
     await page.reload();
     await expect(list(page).getByText('未完成（1 / 3 段）')).toBeVisible();
-    await page.setInputFiles('input[type=file]', meetingWav());
-    await expect(page.getByText(/之前轉到一半（.+，完成 1 \/ 3 段），打開後可以接著轉/)).toBeVisible();
-    await page.reload();
     await openSaved(page);
     await expect(page.getByText('這份不完整：還有 2 段還沒轉錄。選回音檔後按「繼續轉錄」可以補完。')).toBeVisible();
     await expect(page.getByText('2 段還沒轉錄', { exact: true })).toBeVisible();
@@ -57,8 +52,6 @@ test.describe('沒轉完、進度又過期的逐字稿', () => {
     await page.setInputFiles('input[type=file]', meetingWav());
     await startButton(page).click();
     await expect(page.getByRole('button', { name: /重試失敗的 1 段/ })).toBeVisible({ timeout: 60_000 });
-    await sleep(1300);
-    await expireProgress(page);
     await page.reload();
     await expect(list(page).getByText('未完成（2 / 3 段）')).toBeVisible();
     await expect(list(page).getByText(/・2 句/)).toBeVisible();
@@ -72,7 +65,7 @@ test.describe('沒轉完、進度又過期的逐字稿', () => {
     await continueButton(page).click();
     await expect.poll(() => transcriptTexts(page), { timeout: 30_000 }).toEqual(['c0', '補1', 'c2']);
     expect(gemini.requests.slice(before)).toEqual([1]);
-    await expect.poll(() => progressInStorage(page)).toBeNull();
+    await expect.poll(() => unfinishedInStorage(page)).toBeNull();
   });
 
   test('單獨重轉補上缺的那一段，也算完成；復原後又變回未完成', async ({ page, openApp, gemini }) => {
@@ -169,6 +162,7 @@ test('同一個音檔的兩份逐字稿：清單標出模型，切換時音檔�
   await transcribe(page);
   gemini.handler = chunk => [{ speaker: 'A', timestamp: '00:05', text: `新${chunk}` }];
   await openSettings(page);
+  await moreSettings(page);
   await page.getByLabel('轉錄模型').selectOption('gemini-3-flash-preview');
   await restartButton(page).click();
   await expect.poll(() => transcriptTexts(page)).toEqual(['新0', '新1', '新2']);
@@ -204,6 +198,7 @@ test('續傳時說明講者名單沿用當時的', async ({ page, openApp, gemin
   await page.getByRole('button', { name: /填寫講者/ }).click();
   await expect(page.getByText(/沿用當時的講者名單/)).toHaveCount(0);
   await page.setInputFiles('input[type=file]', meetingWav());
+  await openSettings(page);
   await expect(page.getByText(/沿用當時的講者名單，這裡的修改不會用到/)).toBeVisible();
 });
 

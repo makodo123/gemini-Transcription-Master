@@ -53,12 +53,17 @@ const SummaryCard: React.FC<SummaryCardProps> = ({
   const toolClass = 'text-xs sm:text-sm font-medium px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1 text-slate-600 hover:bg-slate-100 disabled:opacity-50 disabled:pointer-events-none';
 
   return (
-    <section aria-labelledby="summary-title" className="bg-surface rounded-xl shadow-sm border border-slate-200 p-4 sm:p-6">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <section aria-labelledby="summary-title" className={`bg-surface rounded-xl shadow-sm border border-slate-200 ${summary ? 'p-4 sm:p-6' : 'px-4 py-3 sm:px-6'}`}>
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
         <h2 id="summary-title" className="text-lg font-semibold text-slate-800 flex items-center gap-2">
           <ListChecks className="w-5 h-5 text-indigo-600" />
           摘要
         </h2>
+        {!summary && !isLoading && (
+          <p className="order-1 sm:order-none basis-full sm:basis-0 sm:flex-grow text-xs text-slate-600">
+            會把逐字稿送給 Gemini，用 1 次額度；建議先校對好再產生
+          </p>
+        )}
         {isLoading ? (
           <div className="flex items-center gap-3 text-sm text-slate-600">
             <span role="status" className="flex items-center gap-2">
@@ -97,11 +102,6 @@ const SummaryCard: React.FC<SummaryCardProps> = ({
 
       {error && <p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}
 
-      {!summary && !isLoading && (
-        <p className="mt-2 text-sm text-slate-600">
-          整理出重點、結論和待辦事項。會把逐字稿的文字送給 Gemini，用掉 1 次額度；建議先改好講者名稱和錯字再產生。
-        </p>
-      )}
       {blockedReason && !isLoading && <p className="mt-2 text-sm text-amber-800">{blockedReason}</p>}
 
       {summary && (

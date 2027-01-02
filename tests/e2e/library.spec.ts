@@ -74,6 +74,7 @@ test.describe('保留多份逐字稿', () => {
   test('改短保留期限前先說明會刪掉幾份；只是打開看不會延長期限', async ({ page, openApp, dialogs }) => {
     await openApp();
     const day = 24 * 3600 * 1000;
+    await sleep(500); // 等頁面讀完清單，否則會用原本的 7 天把下面放進去的刪掉
     await page.evaluate(day => {
       localStorage.setItem('transcript_keep_days', '30');
       const put = (id: string, days: number) => localStorage.setItem(`transcription_last:${id}`, JSON.stringify({
@@ -99,7 +100,7 @@ test.describe('保留多份逐字稿', () => {
     await expect(page.getByLabel('保留多久')).toHaveValue('7');
   });
 
-  test('續傳時接著更新同一份；從頭開始、捨棄進度會刪掉那一份', async ({ page, openApp, gemini, dialogs }) => {
+  test('接著轉時更新同一份；沒轉完的也列在清單，可以刪除', async ({ page, openApp, gemini, dialogs }) => {
     dialogs.allowLeave = true;
     let hang = true;
     gemini.handler = chunk => (chunk === 0 || !hang ? [{ speaker: 'A', timestamp: '00:05', text: `c${chunk}` }] : 'hang');
@@ -107,11 +108,9 @@ test.describe('保留多份逐字稿', () => {
     await page.setInputFiles('input[type=file]', meetingWav());
     await startButton(page).click();
     await expect(page.locator('textarea')).toHaveCount(1);
-    await sleep(1300);
-    await page.reload();
-    await expect(page.getByText(/有未完成的轉錄/)).toBeVisible();
-    await sleep(500);
-    await expect(toggle(page)).toHaveCount(0); // 還沒轉完的由續傳提醒處理
+    await page.reload(); // 轉好一段就馬上保存，不用等
+    await expect(toggle(page)).toHaveText('保存的逐字稿（1）');
+    await expect(list(page).getByText('未完成（1 / 3 段）')).toBeVisible();
 
     hang = false;
     await page.setInputFiles('input[type=file]', meetingWav());
@@ -122,10 +121,9 @@ test.describe('保留多份逐字稿', () => {
     hang = true;
     await restartButton(page).click();
     await expect.poll(() => transcriptTexts(page)).toEqual(['c0']);
-    await sleep(1300);
     await page.reload();
-    await page.getByRole('button', { name: '捨棄這份進度' }).click();
-    await expect(page.getByText(/有未完成的轉錄/)).toHaveCount(0);
+    await expect(toggle(page)).toHaveText('保存的逐字稿（2）');
+    await page.getByRole('button', { name: /^刪除「/ }).first().click();
     await expect(toggle(page)).toHaveText('保存的逐字稿（1）');
     await open(page, 'meeting-660s.wav');
     await expect.poll(() => transcriptTexts(page)).toEqual(['c0', 'c1', 'c2']);
@@ -257,7 +255,7 @@ test.describe('單獨重轉一段', () => {
     expect(await transcriptTexts(page)).toEqual(original);
   });
 
-  test('整段沒有文字的也能重轉；有失敗的段落時先用「重試」', async ({ page, openApp, gemini }) => {
+  test('整段沒有文字、或轉錄失敗的那一段也能單獨重轉', async ({ page, openApp, gemini }) => {
     gemini.handler = chunk => (chunk === 1 ? [] : [{ speaker: 'A', timestamp: '00:05', text: `c${chunk}` }]);
     await openApp();
     await transcribe(page);
@@ -271,7 +269,12 @@ test.describe('單獨重轉一段', () => {
     gemini.handler = chunk => (chunk === 1 ? serverError : [{ speaker: 'A', timestamp: '00:05', text: `c${chunk}` }]);
     await restartButton(page).click();
     await expect(page.getByRole('button', { name: /重試失敗的 1 段/ })).toBeVisible({ timeout: 60_000 });
-    await expect(page.getByRole('button', { name: /^重轉這段/ })).toHaveCount(0);
+    // 失敗的那段也可以換個模型單獨重轉
+    gemini.handler = () => [{ speaker: 'A', timestamp: '00:05', text: '換模型補好' }];
+    await redo(page, '05:00').click();
+    await go(page);
+    await expect.poll(() => transcriptTexts(page)).toEqual(['c0', '換模型補好', 'c2']);
+    await expect(page.getByRole('button', { name: /重試失敗/ })).toHaveCount(0);
   });
 
   test('打開保存的逐字稿、選回音檔後也能重轉，沿用改過的講者名字', async ({ page, openApp, gemini, dialogs }) => {

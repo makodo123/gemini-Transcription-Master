@@ -124,8 +124,8 @@ export class Dialogs {
 
 interface OpenOptions {
   apiKey?: string | null;
-  /** 預先放進 localStorage 的轉錄進度 */
-  progress?: object;
+  /** 預先保存的逐字稿 */
+  saved?: object;
 }
 
 export const test = base.extend<{ gemini: GeminiMock; dialogs: Dialogs; openApp: (options?: OpenOptions) => Promise<void> }>({
@@ -209,13 +209,13 @@ export const test = base.extend<{ gemini: GeminiMock; dialogs: Dialogs; openApp:
 
   openApp: async ({ page, gemini, dialogs }, use) => {
     void gemini; void dialogs; // 確保路由與對話框處理先設定好
-    await use(async ({ apiKey = 'test-key-1234', progress }: OpenOptions = {}) => {
+    await use(async ({ apiKey = 'test-key-1234', saved }: OpenOptions = {}) => {
       await page.goto('./');
-      await page.evaluate(({ apiKey, progress }) => {
+      await page.evaluate(({ apiKey, saved }) => {
         localStorage.clear();
         if (apiKey) localStorage.setItem('gemini_api_key', apiKey);
-        if (progress) localStorage.setItem('transcription_progress', JSON.stringify(progress));
-      }, { apiKey, progress });
+        if (saved) localStorage.setItem('transcription_last:seed', JSON.stringify({ id: 'seed', savedAt: Date.now(), ...saved }));
+      }, { apiKey, saved });
       await page.reload();
       await expect(page.getByRole('heading', { name: '上傳錄音' })).toBeVisible();
     });
@@ -236,11 +236,14 @@ export const download = async (page: Page, item: '下載 TXT' | '下載 SRT 字�
 /** 轉錄後上傳區會收成一行；展開才看得到檔案與設定 */
 export const openSettings = (page: Page) => page.getByRole('button', { name: '檔案與設定' }).click();
 
+/** 模型、專有名詞收在「更多設定」裡 */
+export const moreSettings = (page: Page) => page.getByRole('button', { name: /^更多設定/ }).click();
+
 /** 選檔並轉錄到完成 */
 export const transcribe = async (page: Page, file = meetingWav()) => {
   await page.setInputFiles('input[type=file]', file);
   await startButton(page).click();
-  await expect(restartButton(page)).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText('完成！', { exact: true })).toBeVisible({ timeout: 60_000 });
 };
 
 export const transcriptTexts = (page: Page) => page.locator('textarea').evaluateAll(ts => ts.map(t => (t as HTMLTextAreaElement).value));
@@ -257,17 +260,17 @@ export const blockAutosave = (page: Page) => page.addInitScript(() => {
 });
 export const autosaveWarning = (page: Page) => page.getByText('這份逐字稿沒有自動保存，請記得下載');
 
-/** 保存的進度（每個檔案一份）；沒指定檔名時取第一份 */
-export const progressInStorage = (page: Page, fileName = '') =>
-  page.evaluate(name => {
-    const key = Object.keys(localStorage).find(k => k.startsWith('transcription_progress:') && k.endsWith(name));
-    return key ? JSON.parse(localStorage.getItem(key)!) : null;
+/** 保存著、還沒轉完的逐字稿；沒指定檔名時取第一份 */
+export const unfinishedInStorage = (page: Page, fileName = '') =>
+  page.evaluate(async name => {
+    const db = await new Promise<IDBDatabase>(resolve => {
+      const request = indexedDB.open('gemini-transcripts');
+      request.onsuccess = () => resolve(request.result);
+    });
+    const all = await new Promise<{ fileName: string; doneChunks?: number[]; totalChunks?: number; transcripts: { text: string }[] }[]>(resolve => {
+      const request = db.transaction('transcripts').objectStore('transcripts').getAll();
+      request.onsuccess = () => resolve(request.result);
+    });
+    db.close();
+    return all.find(t => t.fileName.endsWith(name) && t.doneChunks && t.doneChunks.length < t.totalChunks!) ?? null;
   }, fileName);
-
-/** 續傳用的進度只留 24 小時 */
-export const expireProgress = (page: Page) => page.evaluate(() => {
-  for (const key of Object.keys(localStorage)) {
-    if (!key.startsWith('transcription_progress:')) continue;
-    localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)!), timestamp: Date.now() - 25 * 3600 * 1000 }));
-  }
-});

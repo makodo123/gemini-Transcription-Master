@@ -14,12 +14,17 @@ export const createClient = (apiKey: string) => new GoogleGenAI({ apiKey, apiVer
 // 預設用 3.6 Flash：實測 3.8 會擋下部分音訊，預覽版的 3 Flash 則沒有下架日期但 Google 已建議改用 3.6
 export const MODEL_NAME = 'gemini-3.6-flash';
 
-/** 使用者可以選的轉錄模型，用來比較哪個比較準；第一個是預設 */
-export const MODEL_CHOICES = [
+/** 會用到的轉錄模型；第一個是預設 */
+const MODELS = [
   { id: MODEL_NAME, label: 'Gemini 3.6 Flash（穩定版，預設）' },
-  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash（最新穩定版，部分音訊會被擋下）' },
+  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash（最新穩定版）' },
   { id: 'gemini-3-flash-preview', label: 'Gemini 3 Flash（預覽版）' },
 ] as const;
+
+// 實測 3.8 多半忙碌，部分音訊還會被擋下：不放在選單，只在其他模型不能用時自動改用
+const BACKUP_ONLY = 'gemini-3.8-flash';
+/** 使用者可以選的轉錄模型 */
+export const MODEL_CHOICES = MODELS.filter(m => m.id !== BACKUP_ONLY);
 
 // 使用者選的模型，以及目前實際使用的模型：選的模型停用（例如預覽版下架）時，改成自動找到的替代模型
 let preferredModel: string = MODEL_NAME;
@@ -29,7 +34,7 @@ let fallbackLookup: { from: string; result: Promise<string | null> } | null = nu
 export const getActiveModel = () => activeModel;
 export const getPreferredModel = () => preferredModel;
 
-/** 改用另一個模型（只接受 MODEL_CHOICES 裡的；其他的當作預設） */
+/** 改用另一個模型（只接受選單裡的；其他的當作預設） */
 export const setPreferredModel = (model: string) => {
   preferredModel = MODEL_CHOICES.some(c => c.id === model) ? model : MODEL_NAME;
   activeModel = preferredModel;
@@ -46,17 +51,17 @@ const BLOCKED_FALLBACK: Record<string, string> = {
 
 /** 給使用者看的名稱：選單上括號前面的部分 */
 export const modelLabel = (model: string): string =>
-  MODEL_CHOICES.find(c => c.id === model)?.label.split('（')[0] ?? model;
+  MODELS.find(c => c.id === model)?.label.split('（')[0] ?? model;
 
 // 今天額度已用完的模型與當時的錯誤（裡面有何時重置）。每一輪開始時清空，重新從選的模型試起
 const exhausted = new Map<string, unknown>();
 export const resetExhaustedModels = () => exhausted.clear();
-export const allModelsExhausted = () => MODEL_CHOICES.every(c => exhausted.has(c.id));
+export const allModelsExhausted = () => MODELS.every(c => exhausted.has(c.id));
 
 /** 可以臨時改用的其他模型，額度用完或已停用的不算；平常比較空的排前面（實測 3.8 常常忙到完全沒回應，會白等一分半） */
 export const alternativesTo = (model: string): string[] => {
   const retired = activeModel === preferredModel ? null : preferredModel;
-  return MODEL_CHOICES.map(c => c.id as string)
+  return MODELS.map(c => c.id as string)
     .filter(id => id !== model && id !== retired && !exhausted.has(id))
     .sort((a, b) => Number(b === BLOCKED_FALLBACK[model]) - Number(a === BLOCKED_FALLBACK[model]));
 };

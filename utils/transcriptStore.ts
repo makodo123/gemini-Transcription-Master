@@ -2,7 +2,6 @@ import { SpeakerHint, Summary, TranscriptSegment } from '../types';
 import { validSegments } from './segmentValidation';
 import { validSummary } from './summaryText';
 import { ChunkEdges } from './chunkBoundary';
-import { validEdges } from './progressStorage';
 
 /**
  * 自動保存的逐字稿，每次轉錄一份。平常存在 IndexedDB（容量大）；localStorage 只當備份：
@@ -18,6 +17,8 @@ export interface SavedTranscript {
   title?: string;
   /** 轉錄時分成幾段；舊版保存的沒有 */
   totalChunks?: number;
+  /** 最後由哪個分頁保存 */
+  writer?: string;
   /** 已經轉好的是哪幾段；少於 totalChunks 就是還沒轉完。舊版保存的沒有 */
   doneChunks?: number[];
   /** 轉錄用的模型 */
@@ -48,8 +49,12 @@ export const infoOf = ({ id, fileName, fileSize, title, savedAt, transcripts, su
   id, fileName, fileSize, title, savedAt, model,
   count: transcripts.filter(t => t.failedChunk === undefined).length,
   hasSummary: !!summary,
-  unfinished: doneChunks && totalChunks && doneChunks.length < totalChunks ? { done: doneChunks.length, total: totalChunks } : undefined,
+  unfinished: isUnfinished({ doneChunks, totalChunks }) ? { done: doneChunks!.length, total: totalChunks! } : undefined,
 });
+
+/** 有轉好的段落、但還沒全部轉完 */
+export const isUnfinished = ({ doneChunks, totalChunks }: Pick<SavedTranscript, 'doneChunks' | 'totalChunks'>) =>
+  !!doneChunks && !!totalChunks && doneChunks.length < totalChunks;
 
 export const newTranscriptId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
@@ -81,13 +86,23 @@ export const isExpired = (savedAt: number, keepDays: number) =>
 
 // ---------- 檢查格式 ----------
 
+/** 格式不對的那幾段不用，接合時會改成照時間取捨 */
+const validEdges = (value: unknown): Record<number, ChunkEdges> =>
+  Object.fromEntries(Object.entries((value ?? {}) as Record<number, ChunkEdges>).filter(([, e]) =>
+    validSegments(e?.head) && validSegments(e?.tail) && Array.isArray(e?.shown)
+    && (e.speakers === undefined || (Array.isArray(e.speakers) && e.speakers.every(s => typeof s === 'string')))));
+
 /** 資料可能是舊版、或被其他程式改壞；不能用的回傳 null */
 const parse = (value: unknown): SavedTranscript | null => {
   const saved = value as SavedTranscript | null;
   const transcripts = validSegments(saved?.transcripts);
-  if (!saved || !transcripts || transcripts.length === 0 || typeof saved.fileName !== 'string'
+  if (!saved || !transcripts || typeof saved.fileName !== 'string'
     || typeof saved.fileSize !== 'number' || typeof saved.savedAt !== 'number') return null;
   const totalChunks = Number.isInteger(saved.totalChunks) && saved.totalChunks! > 0 ? saved.totalChunks! : undefined;
+  const doneChunks = totalChunks && Array.isArray(saved.doneChunks)
+    ? [...new Set(saved.doneChunks)].filter(i => Number.isInteger(i) && i >= 0 && i < totalChunks) : undefined;
+  // 沒有內容的不留；但還沒轉完、轉好的那幾段剛好沒人說話時，要記得接著從哪裡轉
+  if (transcripts.length === 0 && !(doneChunks?.length && isUnfinished({ doneChunks, totalChunks }))) return null;
   return {
     ...saved,
     // 舊版只存一份，沒有編號；用保存時間當編號，同一份不會搬成兩份
@@ -96,8 +111,8 @@ const parse = (value: unknown): SavedTranscript | null => {
     summary: validSummary(saved.summary),
     edges: saved.edges && validEdges(saved.edges),
     totalChunks,
-    doneChunks: totalChunks && Array.isArray(saved.doneChunks)
-      ? [...new Set(saved.doneChunks)].filter(i => Number.isInteger(i) && i >= 0 && i < totalChunks) : undefined,
+    doneChunks,
+    writer: typeof saved.writer === 'string' ? saved.writer : undefined,
     model: typeof saved.model === 'string' ? saved.model : undefined,
     hints: Array.isArray(saved.hints) ? saved.hints.filter(h => typeof h?.name === 'string' && typeof h?.role === 'string') : undefined,
   };
@@ -197,14 +212,27 @@ const update = (id: string, change: (existing: SavedTranscript | undefined) => S
 
 // ---------- 對外 ----------
 
-/** 保存一份（同編號的會更新，名稱保留）；回傳有沒有存好 */
-export const saveTranscript = async (saved: SavedTranscript): Promise<boolean> => {
+// 每次打開頁面不同，用來分辨是哪個分頁保存的
+const pageId = Math.random().toString(36).slice(2);
+
+/** outdated：別的分頁已經接著轉出更多段落，這裡較舊的內容不能蓋掉它 */
+export type SaveResult = 'saved' | 'failed' | 'outdated';
+
+/** 保存一份（同編號的會更新，名稱保留） */
+export const saveTranscript = async (saved: SavedTranscript): Promise<SaveResult> => {
+  const record = { ...saved, writer: pageId };
+  let outdated = false;
   try {
-    await update(saved.id, existing => ({ ...saved, title: existing?.title ?? saved.title }));
-    return true;
+    await update(saved.id, existing => {
+      outdated = !!existing && existing.writer !== pageId && (existing.doneChunks?.length ?? 0) > (saved.doneChunks?.length ?? 0);
+      return outdated ? null : { ...record, title: existing?.title ?? saved.title };
+    });
+    // 已經寫好，不用再留備份
+    removeBackup(backupKeyOf(saved.id));
+    return outdated ? 'outdated' : 'saved';
   } catch (error) {
     console.error('Failed to save transcript:', error);
-    return writeBackup(saved);
+    return writeBackup(record) ? 'saved' : 'failed';
   }
 };
 
@@ -257,6 +285,15 @@ export const openTranscript = async (id: string): Promise<SavedTranscript | null
   } catch (error) {
     console.error('Failed to open transcript:', error);
     return findBackup(id);
+  }
+};
+
+/** 以前另外存的續傳進度；現在都在逐字稿裡，留著只是多一份沒人管的內容 */
+export const removeOldProgress = (): void => {
+  try {
+    for (const key of Object.keys(localStorage)) if (key.startsWith('transcription_progress')) localStorage.removeItem(key);
+  } catch (error) {
+    console.error('Failed to remove old progress:', error);
   }
 };
 

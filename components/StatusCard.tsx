@@ -69,8 +69,8 @@ const StatusCard: React.FC<StatusCardProps> = ({
 
      {/* Progress Status Card */}
      {status !== AppStatus.IDLE && (
-       <div className="bg-surface rounded-xl shadow-sm border border-slate-200 p-4">
-         <div className="flex items-center gap-2 mb-2 font-medium text-slate-700">
+       <div className={`bg-surface rounded-xl shadow-sm border border-slate-200 px-4 ${status === AppStatus.COMPLETED ? 'py-2.5 md:py-4' : 'py-4'}`}>
+         <div className={`flex items-center flex-wrap gap-x-2 font-medium text-slate-700 ${status === AppStatus.COMPLETED ? '' : 'mb-2'}`}>
             {isBusy ? (
               <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
             ) : status === AppStatus.COMPLETED ? (
@@ -81,12 +81,14 @@ const StatusCard: React.FC<StatusCardProps> = ({
             )}
             {/* 進行中每秒都在變，不逐次朗讀；停止、完成、出錯時讀一次 */}
             <span aria-live={isBusy ? 'off' : 'polite'}>{stats.currentAction || '準備中…'}</span>
+            {/* 轉完後縮成一行，手機上才看得到下面的逐字稿 */}
+            {perfReport && <span className="text-sm font-normal text-slate-600">{perfReport.summary}</span>}
          </div>
          {isBusy && isTouchDevice() && (
            <p className="text-sm text-slate-600 mb-2">請讓這個畫面留在最前面；切到別的 App 或鎖定螢幕可能會中斷，已完成的段落會保留。</p>
          )}
-         {stats.note && <p className="text-sm text-slate-600 mb-2">{stats.note}</p>}
-         {stats.totalChunks > 0 && (
+         {stats.note && <p className="text-sm text-slate-600 my-2">{stats.note}</p>}
+         {stats.totalChunks > 0 && status !== AppStatus.COMPLETED && (
            <div
              role="progressbar"
              aria-label="轉錄進度"
@@ -104,14 +106,11 @@ const StatusCard: React.FC<StatusCardProps> = ({
          {errorMsg && (
            <p role="alert" className="text-sm text-red-700 mt-2">{errorMsg}</p>
          )}
-         {perfReport && (
-           <div className="mt-3 text-sm text-slate-600">
-             <p>{perfReport.summary}</p>
-             <details className="mt-2">
-               <summary className="text-xs text-slate-500 cursor-pointer select-none">詳細資訊</summary>
-               <pre className="text-xs text-slate-500 mt-2 whitespace-pre-wrap bg-slate-50 rounded p-2">{perfReport.details}</pre>
-             </details>
-           </div>
+         {perfReport?.details && (
+           <details className="mt-2">
+             <summary className="text-xs text-slate-500 cursor-pointer select-none">詳細資訊</summary>
+             <pre className="text-xs text-slate-500 mt-2 whitespace-pre-wrap bg-slate-50 rounded p-2">{perfReport.details}</pre>
+           </details>
          )}
        </div>
      )}

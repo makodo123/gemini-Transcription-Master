@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import { AddressInfo } from 'node:net';
 import { Page } from '@playwright/test';
-import { test, expect, meetingWav, startButton, transcribe, download, blockAutosave, autosaveWarning } from './helpers';
+import { test, expect, meetingWav, startButton, transcribe, download, blockAutosave, autosaveWarning, openSettings } from './helpers';
 
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
 
@@ -184,6 +184,8 @@ test.describe('iPhone', () => {
     await expect(autosaveWarning(page)).toBeVisible();
     await download(page, '下載 SRT 字幕');
     dialogs.answer = false;
+    await expect(page.getByRole('button', { name: '重新轉錄' })).toBeHidden(); // 手機上轉完後收在「檔案與設定」裡
+    await openSettings(page);
     await page.getByRole('button', { name: '重新轉錄' }).click();
     await expect.poll(() => dialogs.last()).toContain('逐字稿還沒下載');
 

@@ -1,8 +1,4 @@
-import {
-  test, expect, meetingWav, transcribe, startButton, restartButton, transcriptTexts, timeValues,
-  progressInStorage, serverError, invalidKey, quotaExceeded, sleep, continueButton,
-  dailyQuota,
-} from './helpers';
+import { test, expect, meetingWav, transcribe, startButton, restartButton, transcriptTexts, timeValues, serverError, invalidKey, quotaExceeded, sleep, continueButton, dailyQuota, unfinishedInStorage } from './helpers';
 
 test('三段都成功：依時間排序、HH:MM:SS 換算正確、顯示白話摘要', async ({ page, openApp, gemini }) => {
   gemini.handler = chunk => [{ speaker: '講者 1', timestamp: chunk === 0 ? '00:01:30' : '00:10', text: `第${chunk}段` }];
@@ -10,8 +6,8 @@ test('三段都成功：依時間排序、HH:MM:SS 換算正確、顯示白話�
   await transcribe(page);
   expect(await transcriptTexts(page)).toEqual(['第0段', '第1段', '第2段']);
   expect(await timeValues(page)).toEqual(['01:30', '05:10', '10:10']);
-  await expect(page.getByText(/這次轉錄了 3 段/)).toBeVisible();
-  expect(await progressInStorage(page)).toBeNull(); // 全部成功後清除進度
+  await expect(page.getByText(/轉錄了 3 段，花了 \d+ 秒/)).toBeVisible();
+  await expect.poll(() => unfinishedInStorage(page)).toBeNull();
 });
 
 test('一段失敗：重試 4 次後顯示白話訊息，進度保留，「重試」只重送那一段並保留修改', async ({ page, openApp, gemini }) => {
@@ -26,7 +22,7 @@ test('一段失敗：重試 4 次後顯示白話訊息，進度保留，「重�
   expect(gemini.requests.filter(c => c === 1)).toHaveLength(4);
   const texts = await transcriptTexts(page);
   expect(texts[1]).toBe('[第 2 段（05:00–10:00）轉錄失敗：Gemini 伺服器暫時忙碌或發生問題。轉錄結束後按上方的「重試失敗的段落」，或下次選回音檔後按「繼續轉錄」，就只會重送失敗的段落。]');
-  expect((await progressInStorage(page)).completedChunks.sort()).toEqual([0, 2]);
+  await expect.poll(async () => (await unfinishedInStorage(page))?.doneChunks?.sort()).toEqual([0, 2]);
 
   await page.locator('textarea').first().fill('改過的第0段');
   failChunk1 = false;
@@ -38,7 +34,7 @@ test('一段失敗：重試 4 次後顯示白話訊息，進度保留，「重�
   await expect(page.getByRole('button', { name: /重試失敗的/ })).toHaveCount(0);
   expect(gemini.requests).toEqual([1]);
   expect(await transcriptTexts(page)).toEqual(['改過的第0段', '第1段', '第2段']);
-  expect(await progressInStorage(page)).toBeNull();
+  await expect.poll(() => unfinishedInStorage(page)).toBeNull();
 });
 
 test('API Key 無效：不重試、整輪暫停並說明下一步', async ({ page, openApp, gemini }) => {
@@ -59,7 +55,7 @@ test('額度用完：重試後暫停，已完成的段落保留', async ({ page,
   await page.setInputFiles('input[type=file]', meetingWav());
   await startButton(page).click();
   await expect(page.getByText(/已達到 Gemini API 的使用額度上限/)).toBeVisible({ timeout: 100_000 });
-  expect((await progressInStorage(page)).completedChunks).toEqual([0]);
+  await expect.poll(async () => (await unfinishedInStorage(page))?.doneChunks).toEqual([0]);
 });
 
 test('停止後馬上重新開始：舊的一輪不再送請求，結果不重複', async ({ page, openApp, gemini }) => {
@@ -115,7 +111,7 @@ test('停止時說明進度已保存；「從頭開始」要先確認，取消�
   dialogs.answer = false;
   await startOver.click();
   await expect.poll(() => dialogs.last()).toContain('已完成的 1 / 3 段會刪除');
-  expect((await progressInStorage(page)).completedChunks).toEqual([0]);
+  await expect.poll(async () => (await unfinishedInStorage(page))?.doneChunks).toEqual([0]);
   expect(await transcriptTexts(page)).toEqual(['c0']);
 
   // 續傳不再跳出詢問（以前按「取消」或 Esc 會刪掉進度）
@@ -142,24 +138,21 @@ test('「從頭開始」確認後，全部段落重新轉錄', async ({ page, op
   expect(await transcriptTexts(page)).toEqual(['第2輪0', '第2輪1', '第2輪2']);
 });
 
-test('重新打開頁面時提醒未完成的轉錄，可以捨棄', async ({ page, openApp }) => {
+test('選到之前沒轉完的檔案：直接打開，可以接著轉；長度對不起來時不接著轉，也不花額度', async ({ page, openApp, gemini }) => {
   const size = (await import('node:fs')).statSync(meetingWav()).size;
-  await openApp({
-    progress: {
-      fileName: 'meeting-660s.wav', fileSize: size, processedChunks: 1, completedChunks: [0], totalChunks: 3, timestamp: Date.now(),
-      transcripts: [{ speaker: 'A', timestamp: '00:01', startTimeSeconds: 1, text: '已完成的第一段' }],
-    },
-  });
-  await expect(page.getByText('有未完成的轉錄：')).toBeVisible();
-  await expect(page.getByText(/已完成 1 \/ 3 段/)).toBeVisible();
-
+  const saved = { fileName: 'meeting-660s.wav', fileSize: size, totalChunks: 3, doneChunks: [0], transcripts: [{ speaker: 'A', timestamp: '00:01', startTimeSeconds: 1, text: '已完成的第一段' }] };
+  await openApp({ saved });
+  await expect(page.getByText('未完成（1 / 3 段）')).toBeVisible();
   await page.setInputFiles('input[type=file]', meetingWav());
-  await expect(page.getByText(/這個檔案有上次未完成的轉錄/)).toBeVisible();
+  await expect(page.getByText('這份不完整：還有 2 段還沒轉錄。按「繼續轉錄」可以補完。')).toBeVisible();
+  expect(await transcriptTexts(page)).toEqual(['已完成的第一段']);
 
-  await page.setInputFiles('input[type=file]', meetingWav(900));
-  await page.getByRole('button', { name: '捨棄這份進度' }).click();
-  await expect(page.getByText(/未完成的轉錄/)).toHaveCount(0);
-  expect(await progressInStorage(page)).toBeNull();
+  await openApp({ saved: { ...saved, totalChunks: 7 } });
+  await page.setInputFiles('input[type=file]', meetingWav());
+  await continueButton(page).click();
+  await expect(page.getByRole('alert')).toContainText('這個音檔的長度和這份逐字稿對不起來，沒有接著轉');
+  expect(await transcriptTexts(page)).toEqual(['已完成的第一段']);
+  expect(gemini.requests).toEqual([]);
 });
 
 test('前面的段落比較晚完成時，正在編輯的段落不會被換掉', async ({ page, openApp, gemini }) => {

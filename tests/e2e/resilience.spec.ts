@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Page } from '@playwright/test';
-import { test, expect, meetingWav, transcribe, startButton, continueButton, restartButton, transcriptTexts, progressInStorage, download, blockAutosave, autosaveWarning } from './helpers';
+import { test, expect, meetingWav, transcribe, startButton, continueButton, restartButton, transcriptTexts, download, blockAutosave, autosaveWarning, unfinishedInStorage } from './helpers';
 
 const seg = (chunk: number) => [{ speaker: 'A', timestamp: '00:05', text: `第${chunk}段` }];
 const keyInput = (page: Page) => page.getByLabel('API Key', { exact: true });
@@ -35,7 +35,7 @@ test.describe('停止後的修改', () => {
     await expect(page.locator('textarea')).toHaveCount(1);
     await page.getByRole('button', { name: '停止轉錄' }).click();
     await page.locator('textarea').first().fill('使用者修改過');
-    await expect.poll(async () => (await progressInStorage(page)).transcripts[0].text).toBe('使用者修改過');
+    await expect.poll(async () => (await unfinishedInStorage(page))?.transcripts[0].text).toBe('使用者修改過');
     await page.reload();
     hang = false;
     await page.setInputFiles('input[type=file]', meetingWav());
@@ -63,12 +63,12 @@ test.describe('停止後的修改', () => {
 
 test('轉錄別的檔案，不影響另一個檔案未完成的進度', async ({ page, openApp, dialogs }) => {
   dialogs.allowLeave = true;
-  await openApp({ progress: { fileName: '重要會議.mp3', fileSize: 5, processedChunks: 7, completedChunks: [0, 1, 2, 3, 4, 5, 6], totalChunks: 12, timestamp: Date.now(), transcripts: [{ speaker: 'A', timestamp: '0', startTimeSeconds: 1, text: 'x' }] } });
+  await openApp({ saved: { fileName: '重要會議.mp3', fileSize: 5, doneChunks: [0, 1, 2, 3, 4, 5, 6], totalChunks: 12, timestamp: Date.now(), transcripts: [{ speaker: 'A', timestamp: '0', startTimeSeconds: 1, text: 'x' }] } });
   await transcribe(page);
-  expect((await progressInStorage(page, '重要會議.mp3')).processedChunks).toBe(7);
+  expect((await unfinishedInStorage(page, '重要會議.mp3'))?.doneChunks).toHaveLength(7);
   await page.reload();
   await expect(page.getByText(/重要會議\.mp3/)).toBeVisible();
-  await expect(page.getByText(/已完成 7 \/ 12 段/)).toBeVisible();
+  await expect(page.getByText('未完成（7 / 12 段）')).toBeVisible();
 });
 
 test.describe('模型回傳的內容不完整', () => {

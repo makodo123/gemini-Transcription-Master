@@ -1,5 +1,5 @@
 import { Page } from '@playwright/test';
-import { test, expect, meetingWav, startButton, transcribe, openSettings, download, sleep } from './helpers';
+import { test, expect, meetingWav, startButton, transcribe, openSettings, download, sleep, moreSettings } from './helpers';
 
 const top = (page: Page, selector: string) => page.locator(selector).first().evaluate(e => e.getBoundingClientRect().top);
 
@@ -10,6 +10,8 @@ test.describe('上傳區收成一行', () => {
     await openApp();
     await page.setInputFiles('input[type=file]', meetingWav());
     const model = page.getByLabel('轉錄模型');
+    await expect(model).toBeHidden();
+    await moreSettings(page);
     await expect(model).toBeVisible();
     await startButton(page).click();
     await expect(page.locator('[data-segment]')).toHaveCount(1);
@@ -85,6 +87,7 @@ test.describe('手機', () => {
     await openApp();
     await page.setInputFiles('input[type=file]', meetingWav());
     await page.getByRole('button', { name: /填寫講者/ }).click();
+    await moreSettings(page);
     await page.getByRole('button', { name: /填寫專有名詞/ }).click();
     await startButton(page).tap();
     await expect(page.getByText(/轉錄中：已完成 1 \/ 3 段/)).toBeInViewport();

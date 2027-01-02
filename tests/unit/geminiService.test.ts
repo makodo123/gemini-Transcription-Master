@@ -13,7 +13,7 @@ vi.mock('@google/genai', () => ({
 
 const {
   transcribeChunk, requestLog, getActiveModel, resetModelSelection, pickFallbackModel, thinkingConfigFor, validateApiKey, MODEL_NAME,
-  buildTranscriptionPrompt, cleanSpeakerHints, OTHER_SPEAKER, MODEL_CHOICES, setPreferredModel, getPreferredModel, REQUEST_TIMEOUT_MS,
+  buildTranscriptionPrompt, cleanSpeakerHints, OTHER_SPEAKER, MODEL_CHOICES, alternativesTo, setPreferredModel, getPreferredModel, REQUEST_TIMEOUT_MS,
   allModelsExhausted, modelLabel, quotaSubstitute, resetExhaustedModels,
 } = await import('../../services/geminiService');
 const { parseGeminiError, ErrorType } = await import('../../utils/errorHandling');
@@ -265,12 +265,21 @@ describe('講者名單', () => {
 describe('選擇轉錄模型', () => {
   it('選項第一個是預設；選了之後請求就用那個模型', async () => {
     expect(MODEL_CHOICES[0].id).toBe(MODEL_NAME);
-    setPreferredModel('gemini-3.8-flash');
-    expect(getActiveModel()).toBe('gemini-3.8-flash');
+    setPreferredModel('gemini-3-flash-preview');
+    expect(getActiveModel()).toBe('gemini-3-flash-preview');
     generateContent.mockResolvedValue(reply([]));
     await transcribeChunk(audio, 'key', 0, 0);
-    expect(generateContent.mock.calls[0][0].model).toBe('gemini-3.8-flash');
-    // 3.8 不支援 minimal 思考，要送 low
+    expect(generateContent.mock.calls[0][0].model).toBe('gemini-3-flash-preview');
+  });
+
+  it('3.8 不在選單裡，但其他模型都忙碌或額度用完時仍會改用；它不支援 minimal 思考，要送 low', async () => {
+    expect(MODEL_CHOICES.map(c => c.id)).toEqual(['gemini-3.6-flash', 'gemini-3-flash-preview']);
+    setPreferredModel('gemini-3.8-flash');
+    expect(getPreferredModel()).toBe(MODEL_NAME);
+    expect(alternativesTo('gemini-3.6-flash')).toEqual(['gemini-3-flash-preview', 'gemini-3.8-flash']);
+    expect(modelLabel('gemini-3.8-flash')).toBe('Gemini 3.8 Flash');
+    generateContent.mockResolvedValue(reply([]));
+    await transcribeChunk(audio, 'key', 0, 0, { model: 'gemini-3.8-flash' });
     expect(generateContent.mock.calls[0][0].config.thinkingConfig).toEqual({ thinkingLevel: 'LOW' });
   });
 
@@ -280,9 +289,9 @@ describe('選擇轉錄模型', () => {
   });
 
   it('換 API Key 重設後回到「選的」模型，不是預設', () => {
-    setPreferredModel('gemini-3.8-flash');
+    setPreferredModel('gemini-3-flash-preview');
     resetModelSelection();
-    expect(getActiveModel()).toBe('gemini-3.8-flash');
+    expect(getActiveModel()).toBe('gemini-3-flash-preview');
   });
 });
 
@@ -309,36 +318,36 @@ describe('被擋下的段落改用另一個模型', () => {
   const blocked = { text: undefined, promptFeedback: { blockReason: 'OTHER' }, usageMetadata: {} };
   const ok = reply([{ speaker: 'A', timestamp: '00:01', text: '好' }]);
 
-  it('3.8 擋下就改用 3.6，成功就當作這一段的結果，並記下是哪個模型擋的', async () => {
-    setPreferredModel('gemini-3.8-flash');
-    generateContent.mockImplementation(({ model }: { model: string }) => Promise.resolve(model === 'gemini-3.8-flash' ? blocked : ok));
+  it('選的模型擋下就改用 3.6，成功就當作這一段的結果，並記下是哪個模型擋的', async () => {
+    setPreferredModel('gemini-3-flash-preview');
+    generateContent.mockImplementation(({ model }: { model: string }) => Promise.resolve(model === 'gemini-3-flash-preview' ? blocked : ok));
     const segments = await transcribeChunk(audio, 'key', 0, 0, { maxRetries: 3, retryDelay: 1 });
     expect(segments.map(s => s.text)).toEqual(['好']);
-    expect(generateContent.mock.calls.map(c => c[0].model)).toEqual(['gemini-3.8-flash', 'gemini-3.6-flash']);
+    expect(generateContent.mock.calls.map(c => c[0].model)).toEqual(['gemini-3-flash-preview', 'gemini-3.6-flash']);
     // 換的模型用自己的思考設定（3.6 可以用 minimal）
     expect(generateContent.mock.calls[1][0].config.thinkingConfig).toEqual({ thinkingLevel: 'MINIMAL' });
-    expect(requestLog.at(-1)).toMatchObject({ ok: true, model: 'gemini-3.6-flash', switchedFrom: { model: 'gemini-3.8-flash', reason: 'blocked' } });
+    expect(requestLog.at(-1)).toMatchObject({ ok: true, model: 'gemini-3.6-flash', switchedFrom: { model: 'gemini-3-flash-preview', reason: 'blocked' } });
     // 只有這一段改用，選的模型不變
-    expect(getActiveModel()).toBe('gemini-3.8-flash');
+    expect(getActiveModel()).toBe('gemini-3-flash-preview');
   });
 
   it('兩個模型都擋下：照原本的原因回報，附上另一個模型的結果，不再重試', async () => {
-    setPreferredModel('gemini-3.8-flash');
+    setPreferredModel('gemini-3-flash-preview');
     generateContent.mockResolvedValue(blocked);
     await expect(transcribeChunk(audio, 'key', 0, 0, { maxRetries: 3, retryDelay: 1 }))
-      .rejects.toThrow(/model=gemini-3\.8-flash, finishReason=none, blockReason=OTHER.*fallback gemini-3\.6-flash/);
+      .rejects.toThrow(/model=gemini-3-flash-preview, finishReason=none, blockReason=OTHER.*fallback gemini-3\.6-flash/);
     expect(generateContent).toHaveBeenCalledTimes(2);
   });
 
   it('另一個模型出錯（例如額度用完）：照原本被擋下的原因回報', async () => {
-    setPreferredModel('gemini-3.8-flash');
+    setPreferredModel('gemini-3-flash-preview');
     generateContent.mockImplementation(({ model }: { model: string }) =>
-      model === 'gemini-3.8-flash' ? Promise.resolve(blocked) : Promise.reject(new Error('503 UNAVAILABLE')));
-    await expect(transcribeChunk(audio, 'key', 0, 0, { maxRetries: 0 })).rejects.toThrow(/No response from Gemini \(model=gemini-3\.8-flash/);
+      model === 'gemini-3-flash-preview' ? Promise.resolve(blocked) : Promise.reject(new Error('503 UNAVAILABLE')));
+    await expect(transcribeChunk(audio, 'key', 0, 0, { maxRetries: 0 })).rejects.toThrow(/No response from Gemini \(model=gemini-3-flash-preview/);
   });
 
   it('不是被擋下（伺服器錯誤、空陣列）就不換模型', async () => {
-    setPreferredModel('gemini-3.8-flash');
+    setPreferredModel('gemini-3-flash-preview');
     generateContent.mockResolvedValue(reply([]));
     await transcribeChunk(audio, 'key', 0, 0, { maxRetries: 0 });
     expect(generateContent).toHaveBeenCalledTimes(1);

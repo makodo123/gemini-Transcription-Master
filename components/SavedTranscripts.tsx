@@ -11,6 +11,8 @@ interface SavedTranscriptsProps {
   items: TranscriptInfo[];
   /** 正在畫面上的那一份 */
   currentId: string | null;
+  /** 正在別的分頁轉錄的：不能在這裡打開、改名或刪除 */
+  runningIds: string[];
   /** 畫面上已有逐字稿時先收起來，不佔位置 */
   collapsed: boolean;
   keepDays: number;
@@ -23,7 +25,7 @@ interface SavedTranscriptsProps {
 export const dateOf = (time: number) =>
   new Date(time).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
-const Row: React.FC<{ item: TranscriptInfo; isCurrent: boolean } & Pick<SavedTranscriptsProps, 'onOpen' | 'onRename' | 'onDelete'>> = ({ item, isCurrent, onOpen, onRename, onDelete }) => {
+const Row: React.FC<{ item: TranscriptInfo; isCurrent: boolean; isRunning: boolean } & Pick<SavedTranscriptsProps, 'onOpen' | 'onRename' | 'onDelete'>> = ({ item, isCurrent, isRunning, onOpen, onRename, onDelete }) => {
   const name = item.title ?? item.fileName;
   const [draft, setDraft] = useState<string | null>(null);
   const save = () => {
@@ -59,6 +61,7 @@ const Row: React.FC<{ item: TranscriptInfo; isCurrent: boolean } & Pick<SavedTra
           {dateOf(item.savedAt)}・{item.count} 句{item.model && `・${modelLabel(item.model)}`}{item.hasSummary && '・有摘要'}{item.title && `・${item.fileName}`}
         </p>
       </div>
+      {isRunning ? <span className="shrink-0 px-2 text-xs text-slate-600">另一個分頁轉錄中</span> : <>
       {isCurrent
         ? <span className="shrink-0 px-2 text-xs text-slate-600">目前這份</span>
         : <button type="button" onClick={() => onOpen(item.id)} aria-label={`打開「${name}」`} className="shrink-0 px-3 py-1.5 rounded-lg text-indigo-700 bg-indigo-50 hover:bg-indigo-100 font-medium">打開</button>}
@@ -68,16 +71,18 @@ const Row: React.FC<{ item: TranscriptInfo; isCurrent: boolean } & Pick<SavedTra
       <button type="button" onClick={() => onDelete([item])} aria-label={`刪除「${name}」`} title="刪除" className={`${iconClass} hover:text-red-600 hover:bg-red-50`}>
         <Trash2 className="w-4 h-4" />
       </button>
+      </>}
     </li>
   );
 };
 
 /** 自動保存的逐字稿：打開、改名、刪除，以及要保留多久 */
-const SavedTranscripts: React.FC<SavedTranscriptsProps> = ({ items, currentId, collapsed, keepDays, onOpen, onRename, onDelete, onKeepDaysChange }) => {
+const SavedTranscripts: React.FC<SavedTranscriptsProps> = ({ items, currentId, runningIds, collapsed, keepDays, onOpen, onRename, onDelete, onKeepDaysChange }) => {
   const [isOpen, setOpen] = useState(!collapsed);
   const [showAll, setShowAll] = useState(false);
   useEffect(() => setOpen(!collapsed), [collapsed]);
   if (items.length === 0) return null;
+  const removable = items.filter(i => !runningIds.includes(i.id));
   const shown = showAll ? items : items.slice(0, SHOWN);
 
   return (
@@ -96,14 +101,14 @@ const SavedTranscripts: React.FC<SavedTranscriptsProps> = ({ items, currentId, c
         <div className="px-4 pb-3">
           <ul className="divide-y divide-slate-100">
             {shown.map(item => (
-              <Row key={item.id} item={item} isCurrent={item.id === currentId} onOpen={onOpen} onRename={onRename} onDelete={onDelete} />
+              <Row key={item.id} item={item} isCurrent={item.id === currentId} isRunning={runningIds.includes(item.id)} onOpen={onOpen} onRename={onRename} onDelete={onDelete} />
             ))}
           </ul>
           {shown.length < items.length && (
             <button type="button" onClick={() => setShowAll(true)} className="py-1.5 text-indigo-700 hover:underline">顯示全部 {items.length} 份</button>
           )}
           <div className="mt-2 pt-2 border-t border-slate-100 text-xs text-slate-600 space-y-1.5">
-            <p>打開後再選同一個音檔，就能邊聽邊校對。逐字稿只存在這台裝置的瀏覽器，清除瀏覽器資料時會一起消失，重要的請下載保存。過期的會在打開這個網站時刪除。</p>
+            <p>打開後再選同一個音檔，就能邊聽邊校對，沒轉完的也能接著轉。逐字稿只存在這台裝置的瀏覽器，清除瀏覽器資料時會一起消失，重要的請下載保存。過期的會在打開這個網站時刪除。</p>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
               <label className="flex items-center gap-1.5">
                 保留多久
@@ -115,8 +120,8 @@ const SavedTranscripts: React.FC<SavedTranscriptsProps> = ({ items, currentId, c
                   {KEEP_DAYS_CHOICES.map(days => <option key={days} value={days}>{days === 0 ? '不自動刪除' : `最後修改後 ${days} 天`}</option>)}
                 </select>
               </label>
-              {items.length > 1 && (
-                <button type="button" onClick={() => onDelete(items)} className="py-1 text-red-700 hover:underline">全部刪除</button>
+              {removable.length > 1 && (
+                <button type="button" onClick={() => onDelete(removable)} className="py-1 text-red-700 hover:underline">全部刪除</button>
               )}
             </div>
           </div>

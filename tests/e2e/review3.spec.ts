@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { test, expect, meetingWav, startButton, transcribe, progressInStorage, dailyQuota, download } from './helpers';
+import { test, expect, meetingWav, startButton, transcribe, dailyQuota, download } from './helpers';
 
 
 test('額度用完暫停時：下載前說明還有幾段沒轉錄，複製也標示', async ({ page, context, openApp, gemini, dialogs }) => {
@@ -51,7 +51,6 @@ test('剛轉錄完馬上關掉或重新整理頁面，逐字稿仍找得回來',
   await startButton(page).click();
   await page.getByText('完成！', { exact: true }).waitFor();
   await page.reload();
-  expect(await progressInStorage(page)).toBeNull();
   await expect(page.getByRole('button', { name: '保存的逐字稿（1）' })).toBeVisible();
   await expect(page.getByText(/・3 句/)).toBeVisible();
 });

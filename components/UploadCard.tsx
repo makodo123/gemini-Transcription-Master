@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Upload, FileAudio, Play, StopCircle, RefreshCw, Info, History, AlertCircle, ChevronDown, ChevronUp } from 'lucide-react';
+import { Upload, FileAudio, Play, StopCircle, RefreshCw, Info, AlertCircle, ChevronDown, ChevronUp, SlidersHorizontal } from 'lucide-react';
 import { AppStatus, SpeakerHint } from '../types';
 import SpeakerHintsEditor from './SpeakerHintsEditor';
 import TermsEditor from './TermsEditor';
@@ -9,7 +9,7 @@ import { CHUNK_DURATION, FREE_DAILY_REQUESTS } from '../constants';
 import { TranscriptInfo } from '../utils/transcriptStore';
 import { dateOf } from './SavedTranscripts';
 import { modelLabel } from '../services/geminiService';
-import { ProgressSummary } from '../utils/progressStorage';
+import { parseTerms } from '../utils/terms';
 
 interface UploadCardProps {
   file: File | null;
@@ -26,10 +26,6 @@ interface UploadCardProps {
   /** 開始按鈕：重新轉錄會清掉目前的逐字稿，用次要樣式 */
   startLabel: '開始轉錄' | '繼續轉錄' | '重新轉錄';
   failedCount: number;
-  /** 目前選的檔案未完成的進度 */
-  pendingForFile: ProgressSummary | null;
-  /** 其他檔案未完成的進度（不含正在別的分頁轉錄的） */
-  pendingOthers: ProgressSummary[];
   /** 選到無法使用的檔案時的說明 */
   fileError: string | null;
   /** 一次拖進好幾個檔案時的說明 */
@@ -59,7 +55,6 @@ interface UploadCardProps {
   onTermsChange: (terms: string) => void;
   /** count：一次拖進幾個檔案 */
   onSelectFile: (file: File, count?: number) => void;
-  onDiscardPending: (target: ProgressSummary) => void;
   onStart: () => void;
   /** 有未完成的進度時，不續傳、從頭開始 */
   onStartOver: () => void;
@@ -70,7 +65,7 @@ interface UploadCardProps {
 /** 上傳區：未完成進度提醒、選檔（點擊、拖曳、鍵盤）、音檔資訊與開始／停止按鈕 */
 const UploadCard: React.FC<UploadCardProps> = ({
   file, isShared, canCollapse, fileDuration, fileEstimate, status, isBusy, canStart, startLabel, failedCount,
-  pendingForFile, pendingOthers, fileError, fileNotice, mismatched, onAttachMismatched, onUseAsNew, savedForFile, onOpenSaved, speakerHints, onSpeakerHintsChange, speakerHintsFromBefore, speakerHintsApplyNextTime, model, onModelChange, quotaSwitch, onQuotaSwitchChange, terms, onTermsChange, onSelectFile, onDiscardPending, onStart, onStartOver, onRetryFailed, onStop,
+  fileError, fileNotice, mismatched, onAttachMismatched, onUseAsNew, savedForFile, onOpenSaved, speakerHints, onSpeakerHintsChange, speakerHintsFromBefore, speakerHintsApplyNextTime, model, onModelChange, quotaSwitch, onQuotaSwitchChange, terms, onTermsChange, onSelectFile, onStart, onStartOver, onRetryFailed, onStop,
 }) => {
   const [isDragging, setIsDragging] = useState(false);
   // 開始、停止、重試按鈕在同一個位置互相取代：連點兩下時，第二下會按到剛換上的按鈕（例如一開始就停止）。
@@ -84,6 +79,9 @@ const UploadCard: React.FC<UploadCardProps> = ({
   // 開始轉錄後收成一行；出錯時展開，因為說明常常要使用者改選模型
   const [isExpanded, setExpanded] = useState(false);
   const isOpen = !canCollapse || isExpanded;
+  // 模型、專有名詞平常不用改：收起來，「開始轉錄」才不會被擠到畫面外
+  const [showMore, setShowMore] = useState(false);
+  const termCount = parseTerms(terms).length;
   const cardRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!isBusy) return;
@@ -92,7 +90,9 @@ const UploadCard: React.FC<UploadCardProps> = ({
     if (cardRef.current && cardRef.current.getBoundingClientRect().top < 0) cardRef.current.scrollIntoView();
   }, [isBusy]);
   useEffect(() => {
-    if (status === AppStatus.ERROR) setExpanded(true);
+    if (status !== AppStatus.ERROR) return;
+    setExpanded(true);
+    setShowMore(true);
   }, [status]);
   const toggle = (
     <button
@@ -158,28 +158,6 @@ const UploadCard: React.FC<UploadCardProps> = ({
 
        {/* 收起來時只是隱藏，展開的欄位和填到一半的內容都還在 */}
        <div hidden={!isOpen}>
-       {status === AppStatus.IDLE && (pendingForFile || pendingOthers.length > 0) && (
-         <div className="mb-4 p-3 rounded-lg bg-amber-50 border border-amber-200 text-sm text-amber-900 flex items-start gap-2">
-           <History className="w-4 h-4 mt-0.5 shrink-0 text-amber-600" />
-           <div className="flex-grow min-w-0 space-y-2">
-             {pendingForFile && (
-               <p>這個檔案有上次未完成的轉錄（已完成 {pendingForFile.processedChunks} / {pendingForFile.totalChunks} 段），按「繼續轉錄」可從中斷處接著做。</p>
-             )}
-             {pendingOthers.map(p => (
-               <div key={`${p.fileSize}:${p.fileName}`}>
-                 <p>
-                   有未完成的轉錄：<span className="font-medium break-all">{p.fileName}</span>
-                   （已完成 {p.processedChunks} / {p.totalChunks} 段）。重新選擇這個檔案即可從中斷處繼續。
-                 </p>
-                 <button type="button" onClick={() => onDiscardPending(p)} className="mt-1 text-xs text-amber-700 underline hover:text-amber-900">
-                   捨棄這份進度
-                 </button>
-               </div>
-             ))}
-           </div>
-         </div>
-       )}
-
        <div
          role="button"
          tabIndex={isBusy ? -1 : 0}
@@ -252,9 +230,24 @@ const UploadCard: React.FC<UploadCardProps> = ({
          onChange={onSpeakerHintsChange}
        />
 
-       <TermsEditor value={terms} disabled={isBusy} applyNextTime={speakerHintsApplyNextTime && !isBusy} onChange={onTermsChange} />
-
-       <ModelSelect value={model} disabled={isBusy} onChange={onModelChange} quotaSwitch={quotaSwitch} onQuotaSwitchChange={onQuotaSwitchChange} />
+       <button
+         type="button"
+         onClick={() => setShowMore(!showMore)}
+         aria-expanded={showMore}
+         className="mt-3 text-sm text-left text-indigo-600 hover:text-indigo-800 flex items-center gap-1.5"
+       >
+         <SlidersHorizontal className="w-4 h-4 shrink-0" />
+         <span>
+           更多設定
+           <span className="text-slate-600">（{modelLabel(model)}{termCount > 0 && `・專有名詞 ${termCount} 個`}{!quotaSwitch && '・不自動換模型'}）</span>
+         </span>
+         {showMore ? <ChevronUp className="w-4 h-4 shrink-0" /> : <ChevronDown className="w-4 h-4 shrink-0" />}
+       </button>
+       {/* 收起來時只是隱藏，填到一半的內容還在 */}
+       <div hidden={!showMore} className="pl-4 border-l-2 border-slate-100">
+         <TermsEditor value={terms} disabled={isBusy} applyNextTime={speakerHintsApplyNextTime && !isBusy} onChange={onTermsChange} />
+         <ModelSelect value={model} disabled={isBusy} onChange={onModelChange} quotaSwitch={quotaSwitch} onQuotaSwitchChange={onQuotaSwitchChange} />
+       </div>
 
        <p className="mt-3 text-xs text-slate-600 flex items-start gap-1.5">
          <Info className="w-3.5 h-3.5 mt-px shrink-0" />
@@ -290,11 +283,7 @@ const UploadCard: React.FC<UploadCardProps> = ({
 
        {savedForFile && (
          <div role="status" className="mt-3 p-3 rounded-lg bg-indigo-50 border border-indigo-200 text-sm text-indigo-900 flex flex-wrap items-center gap-x-3 gap-y-2">
-           <p className="flex-grow basis-60">
-             {savedForFile.unfinished
-               ? `這個檔案之前轉到一半（${dateOf(savedForFile.savedAt)}，完成 ${savedForFile.unfinished.done} / ${savedForFile.unfinished.total} 段），打開後可以接著轉，不用從頭開始。`
-               : `這個檔案之前轉過（${dateOf(savedForFile.savedAt)}，${savedForFile.count} 句），可以直接打開，不用再花額度。`}
-           </p>
+           <p className="flex-grow basis-60">這個檔案之前轉過（{dateOf(savedForFile.savedAt)}，{savedForFile.count} 句），可以直接打開，不用再花額度。</p>
            <button type="button" onClick={() => onOpenSaved(savedForFile.id)} className="shrink-0 px-3 py-1.5 rounded-lg bg-surface border border-indigo-200 hover:bg-indigo-100 font-medium">打開之前的逐字稿</button>
          </div>
        )}
@@ -311,7 +300,8 @@ const UploadCard: React.FC<UploadCardProps> = ({
          <p className="mt-3 text-sm text-right text-amber-800">請先按右上角的「設定 API Key」，才能開始轉錄。</p>
        )}
 
-       <div className={`flex flex-wrap justify-end gap-3 ${isOpen ? 'mt-6' : 'mt-3'}`}>
+       {/* 手機上轉完後只剩「重新轉錄」時不佔一行，展開「檔案與設定」就有 */}
+       <div className={`flex flex-wrap justify-end gap-3 ${isOpen ? 'mt-6' : 'mt-3'} ${!isOpen && !isBusy && startLabel === '重新轉錄' && failedCount === 0 ? 'max-sm:hidden' : ''}`}>
           {isBusy ? (
             <button
               onClick={singleClick(onStop)}

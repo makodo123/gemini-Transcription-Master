@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { test, expect, meetingWav, startButton, sleep } from './helpers';
+import { test, expect, meetingWav, startButton, sleep, moreSettings } from './helpers';
 
 test.describe('首次開啟', () => {
   test('沒有 API Key 時：醒目的「設定 API Key」、使用步驟與隱私說明', async ({ page, openApp }) => {
@@ -56,7 +56,8 @@ test.describe('選擇音檔', () => {
     await expect(page.getByText(/預估需要(不到 1 分鐘|約 \d+ 分鐘)（依您上次用這個模型的轉錄速度估算）/)).toBeVisible();
 
     // 換成沒用過的模型：速度不同，不拿 3.6 的速度估，等這個模型轉過一次才有預估
-    await page.getByLabel('轉錄模型').selectOption('gemini-3.8-flash');
+    await moreSettings(page);
+    await page.getByLabel('轉錄模型').selectOption('gemini-3-flash-preview');
     await expect(page.getByText('第一次用這個模型轉錄完成後，這裡會依您的轉錄速度顯示預估時間')).toBeVisible();
     await expect(page.getByText(/預估需要/)).toHaveCount(0);
     await page.getByLabel('轉錄模型').selectOption('gemini-3.6-flash');

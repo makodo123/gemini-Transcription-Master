@@ -1,5 +1,5 @@
 import { Page } from '@playwright/test';
-import { test, expect, meetingWav, startButton, continueButton, restartButton, transcriptTexts, progressInStorage } from './helpers';
+import { test, expect, meetingWav, startButton, continueButton, restartButton, transcriptTexts, unfinishedInStorage } from './helpers';
 
 const seg = (chunk: number) => [{ speaker: 'A', timestamp: '00:05', text: `第${chunk}段` }];
 const stopButton = (page: Page) => page.getByRole('button', { name: '停止轉錄' });
@@ -27,12 +27,12 @@ test('兩個分頁同時轉錄不同檔案：進度各自保存，停止後各�
   await expect(page.locator('textarea')).toHaveCount(1);
 
   const { tab } = await openSecondTab(page);
-  // 正在別的分頁轉錄的檔案，不當成「未完成」提醒（也就不會被誤按捨棄）
-  await expect(tab.getByText('有未完成的轉錄：')).toHaveCount(0);
+  // 正在別的分頁轉錄的：列出來，但不能在這裡打開或刪除
+  await expect(tab.getByText('另一個分頁轉錄中')).toBeVisible();
+  await expect(tab.getByRole('button', { name: /^(打開|刪除|重新命名)「/ })).toHaveCount(0);
   await begin(tab, meetingWav(900));
   await expect(tab.locator('textarea')).toHaveCount(1);
-  expect((await progressInStorage(page, nameOf(660))).completedChunks).toEqual([0]);
-  expect((await progressInStorage(page, nameOf(900))).completedChunks).toEqual([0]);
+  for (const seconds of [660, 900]) await expect.poll(async () => (await unfinishedInStorage(page, nameOf(seconds)))?.doneChunks).toEqual([0]);
 
   await stopButton(page).click();
   await stopButton(tab).click();
@@ -40,9 +40,8 @@ test('兩個分頁同時轉錄不同檔案：進度各自保存，停止後各�
   hang = false;
   await continueButton(tab).click();
   await expect(restartButton(tab)).toBeVisible({ timeout: 60_000 });
-  // 一個分頁全部完成、清掉自己的進度，另一個分頁的還在
-  expect(await progressInStorage(page, nameOf(900))).toBeNull();
-  expect((await progressInStorage(page, nameOf(660))).completedChunks).toEqual([0]);
+  await expect.poll(() => unfinishedInStorage(page, nameOf(900))).toBeNull();
+  expect((await unfinishedInStorage(page, nameOf(660)))?.doneChunks).toEqual([0]);
 
   gemini.requests.length = 0;
   await continueButton(page).click();
@@ -62,17 +61,20 @@ test('同一個檔案正在另一個分頁轉錄：說明並擋下，不重複�
 
   const { tab, messages } = await openSecondTab(page);
   await tab.setInputFiles('input[type=file]', meetingWav());
-  await continueButton(tab).click();
+  await startButton(tab).click();
   await expect.poll(() => messages.at(-1)).toContain('正在另一個分頁轉錄');
   expect(gemini.requests.length).toBe(3);
 
   await stopButton(page).click();
   hang = false;
+  // 這裡自動打開沒轉完的那一份
   await continueButton(tab).click();
   await expect(restartButton(tab)).toBeVisible({ timeout: 60_000 });
   expect(await transcriptTexts(tab)).toEqual(['第0段', '第1段', '第2段']);
-  // 原本的分頁：進度已由那邊轉完，不能默默清掉畫面上的內容，改成要確認的「重新轉錄」
+  // 原本的分頁跟著更新成完整的內容，不會再從舊的地方接著轉、重複花額度
+  await expect.poll(() => transcriptTexts(page)).toEqual(['第0段', '第1段', '第2段']);
   await expect(restartButton(page)).toBeVisible();
+  expect(gemini.requests.filter(c => c === 0)).toHaveLength(1);
 });
 
 test('分頁直接關掉（或當掉），另一個分頁可以接手', async ({ page, openApp, gemini }) => {
@@ -88,19 +90,6 @@ test('分頁直接關掉（或當掉），另一個分頁可以接手', async ({
   await continueButton(page).click();
   await expect(restartButton(page)).toBeVisible({ timeout: 60_000 });
   expect(await transcriptTexts(page)).toEqual(['第0段', '第1段', '第2段']);
-});
-
-test('好幾個檔案有未完成的進度：全部列出，可以只捨棄其中一個', async ({ page, openApp }) => {
-  await openApp();
-  await page.evaluate(() => ['甲.mp3', '乙.mp3'].forEach((fileName, i) => localStorage.setItem(`transcription_progress:${i}:${fileName}`, JSON.stringify({
-    fileName, fileSize: i, processedChunks: 1, completedChunks: [0], totalChunks: 3, timestamp: Date.now(), transcripts: [{ speaker: 'A', timestamp: '', startTimeSeconds: 1, text: 'x' }],
-  }))));
-  await page.reload();
-  await expect(page.getByText('有未完成的轉錄：')).toHaveCount(2);
-  await page.locator('div', { has: page.getByText('甲.mp3') }).last().getByRole('button', { name: '捨棄這份進度' }).click();
-  await expect(page.getByText('有未完成的轉錄：')).toHaveCount(1);
-  await expect(page.getByText('乙.mp3')).toBeVisible();
-  expect(await progressInStorage(page, '甲.mp3')).toBeNull();
 });
 
 test('瀏覽器不支援鎖的時候照常轉錄', async ({ page, openApp }) => {

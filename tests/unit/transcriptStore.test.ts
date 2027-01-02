@@ -2,7 +2,7 @@
 import 'fake-indexeddb/auto';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
-  deleteTranscripts, listTranscripts, loadKeepDays, openTranscript, renameTranscript, saveKeepDays, SavedTranscript, saveTranscript, writeBackup,
+  deleteTranscripts, listTranscripts, loadKeepDays, openTranscript, removeOldProgress, renameTranscript, saveKeepDays, SavedTranscript, saveTranscript, writeBackup,
 } from '../../utils/transcriptStore';
 
 const segments = [{ id: 'a', speaker: 'A', timestamp: '00:01', startTimeSeconds: 1, text: '第一段' }];
@@ -69,6 +69,42 @@ describe('保存多份逐字稿', () => {
       expect(saved!.summary).toBeUndefined();
       expect(saved!.transcripts).toEqual(segments);
     }
+  });
+});
+
+describe('還沒轉完的逐字稿', () => {
+  const edges = { 0: { head: segments, tail: [], shown: ['a'], speakers: ['講者 1'] } };
+  it('各段頭尾的原始結果一起保存；格式不對的那幾段不用', async () => {
+    await saveTranscript(record('a', { totalChunks: 3, doneChunks: [0], edges }));
+    expect((await openTranscript('a'))!.edges).toEqual(edges);
+    await saveTranscript(record('a', { totalChunks: 3, doneChunks: [0], edges: { ...edges, 1: { head: [null], tail: [], shown: [] }, 2: null } as never }));
+    expect((await openTranscript('a'))!.edges).toEqual(edges);
+  });
+
+  it('轉好的段落剛好沒人說話：沒有句子也要留著，才知道從哪裡接著轉', async () => {
+    await saveTranscript(record('a', { transcripts: [], totalChunks: 3, doneChunks: [0] }));
+    expect((await listTranscripts())[0]).toMatchObject({ count: 0, unfinished: { done: 1, total: 3 } });
+    await saveTranscript(record('b', { transcripts: [], totalChunks: 1, doneChunks: [0] }));
+    expect(await ids()).toEqual(['a']);
+  });
+
+  it('別的分頁已經轉出更多段落：較舊的內容不能蓋掉它；同一個分頁自己改的不受限制', async () => {
+    await saveTranscript(record('a', { totalChunks: 3, doneChunks: [0, 1, 2] }));
+    expect(await saveTranscript(record('a', { totalChunks: 3, doneChunks: [0] }))).toBe('saved'); // 例如復原單獨重轉的那一段
+    await saveTranscript(record('a', { totalChunks: 3, doneChunks: [0, 1, 2] }));
+    vi.resetModules();
+    const otherTab = await import('../../utils/transcriptStore');
+    expect(await otherTab.saveTranscript(record('a', { totalChunks: 3, doneChunks: [0] }))).toBe('outdated');
+    expect((await openTranscript('a'))!.doneChunks).toEqual([0, 1, 2]);
+    expect(await otherTab.saveTranscript(record('a', { totalChunks: 3, doneChunks: [0, 1, 2] }))).toBe('saved');
+  });
+
+  it('以前另外存的續傳進度會清掉', () => {
+    localStorage.setItem('transcription_progress:1:a.mp3', '{}');
+    localStorage.setItem('transcription_progress', '{}');
+    localStorage.setItem('transcription_terms', '王曉薇');
+    removeOldProgress();
+    expect(Object.keys(localStorage)).toEqual(['transcription_terms']);
   });
 });
 
@@ -149,7 +185,7 @@ describe('localStorage 備份', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.spyOn(indexedDB, 'open').mockImplementation(() => { throw new Error('blocked'); });
     const store = await import('../../utils/transcriptStore');
-    expect(await store.saveTranscript(record('a'))).toBe(true);
+    expect(await store.saveTranscript(record('a'))).toBe('saved');
     await store.renameTranscript('a', '週會');
     expect(await store.listTranscripts()).toMatchObject([{ id: 'a', title: '週會' }]);
     expect((await store.openTranscript('a'))!.transcripts).toEqual(segments);
@@ -163,6 +199,6 @@ describe('localStorage 備份', () => {
     vi.spyOn(indexedDB, 'open').mockImplementation(() => { throw new Error('blocked'); });
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('full'); });
     const store = await import('../../utils/transcriptStore');
-    expect(await store.saveTranscript(record('a'))).toBe(false);
+    expect(await store.saveTranscript(record('a'))).toBe('failed');
   });
 });

@@ -17,8 +17,6 @@ export interface SpeedHistory {
 }
 
 const STORAGE_KEY = 'transcription_speed';
-// 舊版只記一份速度（當時預設的模型）；換模型後速度差很多，所以現在每個模型各記一份
-const LEGACY_MODEL = 'gemini-3-flash-preview';
 
 const isValid = (h: unknown): h is SpeedHistory => {
   const s = h as SpeedHistory | null;
@@ -30,7 +28,6 @@ const readAll = (): Record<string, SpeedHistory> => {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null');
     if (!saved || typeof saved !== 'object') return {};
-    if ('secondsPerChunk' in saved) return isValid(saved) ? { [LEGACY_MODEL]: saved } : {};
     return Object.fromEntries(Object.entries(saved).filter(([, value]) => isValid(value))) as Record<string, SpeedHistory>;
   } catch (error) {
     console.error('Failed to load speed history:', error);

@@ -1,11 +1,12 @@
 import { Page } from '@playwright/test';
-import { test, expect, meetingWav, startButton, continueButton, transcribe, transcriptTexts, openSettings, expireProgress } from './helpers';
+import { test, expect, meetingWav, startButton, continueButton, transcribe, transcriptTexts, openSettings, moreSettings } from './helpers';
 
 const speakers = (page: Page) => page.getByLabel('講者', { exact: true }).evaluateAll(is => is.map(i => (i as HTMLInputElement).value));
 const finished = (page: Page) => expect(page.getByText('完成！', { exact: true })).toBeVisible({ timeout: 60_000 });
 
 test('專有名詞：每一段的指示都附上，重新打開頁面還在，可以清空', async ({ page, openApp, gemini, dialogs }) => {
   await openApp();
+  await moreSettings(page);
   await page.getByRole('button', { name: /填寫專有名詞/ }).click();
   await page.getByLabel('專有名詞', { exact: true }).fill('王曉薇、晴川科技，\nGoogle Cloud');
   await expect(page.getByText('共 3 個')).toBeVisible();
@@ -17,6 +18,7 @@ test('專有名詞：每一段的指示都附上，重新打開頁面還在，�
 
   dialogs.allowLeave = true;
   await page.reload();
+  await page.getByRole('button', { name: '更多設定（Gemini 3.6 Flash・專有名詞 3 個）' }).click();
   await expect(page.getByLabel('專有名詞', { exact: true })).toHaveValue('王曉薇、晴川科技，\nGoogle Cloud');
   await page.getByRole('button', { name: '清空' }).click();
   expect(await page.evaluate(() => localStorage.getItem('transcription_terms'))).toBeNull();
@@ -90,11 +92,13 @@ test.describe('今天的額度用完', () => {
   test('關閉選項：照舊暫停；設定會記住', async ({ page, openApp, gemini, dialogs }) => {
     gemini.exhausted = ['gemini-3.6-flash'];
     await openApp();
+    await moreSettings(page);
     const option = page.getByLabel(/今天的額度用完時，自動改用其他模型/);
     await expect(option).toBeChecked();
     await option.uncheck();
     dialogs.allowLeave = true;
     await page.reload();
+    await page.getByRole('button', { name: /^更多設定（.*不自動換模型）/ }).click();
     await expect(option).not.toBeChecked();
     await page.setInputFiles('input[type=file]', meetingWav());
     await startButton(page).click();
@@ -129,7 +133,7 @@ test.describe('跨段對齊講者', () => {
   ].map(rows => rows.map(([timestamp, speaker, text]) => ({ timestamp, speaker, text })));
   const EXPECTED = ['講者 1', '講者 2', '講者 2', '講者 1', '講者 2', '講者 1'];
 
-  for (const expired of [false, true]) test(`同一個人在各段的標籤一致；中途重新整理後續傳也一樣${expired ? '（隔天從保存的逐字稿接著轉）' : ''}`, async ({ page, openApp, gemini, dialogs }) => {
+  test('同一個人在各段的標籤一致；中途重新整理後接著轉也一樣', async ({ page, openApp, gemini, dialogs }) => {
     gemini.shiftTimestamps = false;
     let ready = false;
     gemini.handler = async chunk => (chunk === 1 && !ready ? 'hang' : meeting[chunk]);
@@ -140,14 +144,8 @@ test.describe('跨段對齊講者', () => {
     await page.getByRole('button', { name: '停止轉錄' }).click();
 
     dialogs.allowLeave = true;
-    await page.waitForTimeout(1300); // 等進度和逐字稿寫好
-    if (expired) await expireProgress(page);
     await page.reload();
     ready = true;
-    if (expired) {
-      await page.getByRole('button', { name: /^打開「/ }).click();
-      await expect(page.locator('textarea').first()).toBeVisible();
-    }
     await page.setInputFiles('input[type=file]', meetingWav());
     await continueButton(page).click();
     await finished(page);
@@ -186,6 +184,7 @@ for (const width of [320, 390, 768]) {
   test(`畫面寬 ${width}：專有名詞與搜尋取代打開時不會超出畫面`, async ({ page, openApp }) => {
     await page.setViewportSize({ width, height: 844 });
     await openApp();
+    await moreSettings(page);
     await page.getByRole('button', { name: /填寫專有名詞/ }).click();
     await page.getByLabel('專有名詞', { exact: true }).fill('很長的專有名詞'.repeat(20));
     await transcribe(page);
